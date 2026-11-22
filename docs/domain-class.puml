@@ -1,0 +1,448 @@
+@startuml PayLink_Domain_Class_Diagram
+skinparam shadowing false
+skinparam classAttributeIconSize 0
+skinparam packageStyle rectangle
+skinparam class {
+  BackgroundColor #FFFFFF
+  BorderColor #333333
+}
+hide empty methods
+
+' =====================================================
+' MODULE 1: User, Wallet, Ledger and Top-Up
+' =====================================================
+package "Module 1: User, Wallet, Ledger and Top-Up" {
+
+  class User {
+    userId : UUID
+    fullName : String
+    email : String
+    phoneNumber : String
+    role : Role
+    verificationLevel : VerificationLevel [0..1]
+    isBlocked : Boolean
+    blockedUntil : DateTime [0..1]
+    createdAt : DateTime
+  }
+
+  class Wallet {
+    walletId : UUID
+    /availableBalance : Decimal {readOnly}
+    /heldBalance : Decimal {readOnly}
+    createdAt : DateTime
+  }
+
+  class LedgerEntry {
+    entryId : UUID
+    entryType : LedgerEntryType
+    amount : Decimal
+    createdAt : DateTime
+  }
+
+  ' [ADD] WalletTopUp: represents a wallet top-up request
+  class WalletTopUp {
+    topUpId : UUID
+    amount : Decimal
+    method : TopUpMethod
+    status : String
+    createdAt : DateTime
+  }
+
+  enum Role {
+    Customer
+    Agent
+    Admin
+    SupportEmployee
+  }
+
+  ' [ADD] VerificationLevel values (the enum was empty)
+  enum VerificationLevel {
+    Basic
+    Verified
+  }
+
+  enum LedgerEntryType {
+    TopUp
+    Hold
+    Capture
+    Release
+    Refund
+    Commission
+  }
+
+  ' [ADD] TopUpMethod
+  enum TopUpMethod {
+    SimulatedCard
+    AgentCash
+  }
+}
+
+' =====================================================
+' MODULE 2: Inquiry and Payment Lifecycle
+' =====================================================
+package "Module 2: Inquiry and Payment Lifecycle" {
+
+  class Payment {
+    paymentId : UUID
+    ' [ADD] unique internal reference
+    paymentReference : String {unique}
+    amount : Decimal
+    fee : Decimal
+    /totalAmount : Decimal
+    status : PaymentStatus
+    idempotencyKey : String {unique}
+    billerReference : String [0..1]
+    createdAt : DateTime
+  }
+
+  ' [ADD] BillInquiry: bill inquiry before payment
+  class BillInquiry {
+    inquiryId : UUID
+    customerReference : String
+    amount : Decimal
+    status : String
+    createdAt : DateTime
+  }
+
+  class Hold {
+    holdId : UUID
+    amount : Decimal
+    status : HoldStatus
+    createdAt : DateTime
+    resolvedAt : DateTime [0..1]
+  }
+
+  class PaymentAttempt {
+    attemptId : UUID
+    attemptNumber : Integer
+    requestedAt : DateTime
+    respondedAt : DateTime [0..1]
+    result : AttemptResult [0..1]
+  }
+
+  class PaymentStatusHistory {
+    historyId : UUID
+    fromStatus : PaymentStatus [0..1]
+    toStatus : PaymentStatus
+    changedAt : DateTime
+    reason : String [0..1]
+  }
+
+  ' [ADD] Initiated, FundsHeld, SentToBiller, Rejected, Refunded
+  enum PaymentStatus {
+    Initiated
+    FundsHeld
+    SentToBiller
+    Completed
+    Failed
+    Rejected
+    Unknown
+    Refunded
+  }
+  enum HoldStatus {
+    Active
+    Captured
+    Released
+  }
+  enum AttemptResult {
+    Success
+    Failed
+    Timeout
+  }
+}
+
+' =====================================================
+' MODULE 3: Biller Catalog and Fees
+' =====================================================
+package "Module 3: Biller Catalog and Fees" {
+
+  class Biller {
+    billerId : UUID
+    name : String
+    isActive : Boolean
+  }
+
+  class BillerService {
+    serviceId : UUID
+    name : String
+    isActive : Boolean
+    ' [ADD] amount limits per service
+    minAmount : Decimal
+    maxAmount : Decimal
+  }
+
+  class ServiceInputField {
+    fieldId : UUID
+    fieldName : String
+    label : String
+    isRequired : Boolean
+    validationRule : String [0..1]
+  }
+
+  ' FeeRule keeps the fee DATA; the calculation is delegated to a FeeStrategy
+  class FeeRule {
+    ruleId : UUID
+    feeType : FeeType
+    fixedAmount : Decimal [0..1]
+    percentageRate : Decimal [0..1]
+    tierDefinition : String [0..1]
+    promotionStart : DateTime [0..1]
+    promotionEnd : DateTime [0..1]
+    isActive : Boolean
+    calculateFee(amount : Decimal) : Decimal
+  }
+
+  ' [ADD FeeStrategy] Strategy interface
+  interface FeeStrategy <<interface>> {
+    calculateFee(amount : Decimal, rule : FeeRule) : Decimal
+  }
+
+  ' [ADD FeeStrategy] One concrete strategy per fee type
+  class FixedFeeStrategy
+  class PercentageFeeStrategy
+  class TieredFeeStrategy
+  class PromotionFeeStrategy
+
+  FeeStrategy <|.. FixedFeeStrategy
+  FeeStrategy <|.. PercentageFeeStrategy
+  FeeStrategy <|.. TieredFeeStrategy
+  FeeStrategy <|.. PromotionFeeStrategy
+
+  enum FeeType {
+    Fixed
+    Percentage
+    Tiered
+    Promotion
+  }
+}
+
+' =====================================================
+' MODULE 4: Refund, Commission and Notification
+' =====================================================
+package "Module 4: Refund, Commission and Notification" {
+
+  class Refund {
+    refundId : UUID
+    amount : Decimal
+    status : RefundStatus
+    requestedAt : DateTime
+    reviewedAt : DateTime [0..1]
+  }
+
+  class AgentCommission {
+    commissionId : UUID
+    amount : Decimal
+    createdAt : DateTime
+  }
+
+  class Notification {
+    notificationId : UUID
+    channel : NotificationChannel
+    message : String
+    deliveryStatus : NotificationStatus
+    createdAt : DateTime
+    sentAt : DateTime [0..1]
+  }
+
+  enum RefundStatus {
+    Pending
+    Approved
+    Rejected
+  }
+  enum NotificationChannel {
+    SMS
+    Email
+    Push
+  }
+  enum NotificationStatus {
+    Pending
+    Sent
+    Failed
+  }
+}
+
+' =====================================================
+' MODULE 5: Audit, Settings, Reconciliation and Settlement
+' =====================================================
+package "Module 5: Audit, Settings, Reconciliation and Settlement" {
+
+  class AuditLog {
+    auditId : UUID
+    actionType : String
+    entityType : String
+    entityId : String
+    details : String [0..1]
+    createdAt : DateTime
+  }
+
+  class SystemSetting {
+    settingKey : String {unique}
+    settingValue : String
+    category : SettingCategory
+    description : String [0..1]
+    updatedAt : DateTime
+  }
+
+  ' settlementReference replaced by a link to SettlementEntry (see relationships)
+  class ReconciliationRecord {
+    recordId : UUID
+    paylinkAmount : Decimal [0..1]
+    billerAmount : Decimal [0..1]
+    differenceAmount : Decimal
+    status : ReconciliationStatus
+    detectedAt : DateTime
+    resolvedAt : DateTime [0..1]
+  }
+
+  ' [ADD] SettlementEntry: one line reported by the biller
+  ' (SettlementFile removed for now: the entry links directly to Biller)
+  class SettlementEntry {
+    settlementEntryId : UUID
+    paymentReference : String
+    amount : Decimal
+    receivedAt : DateTime
+  }
+
+  enum SettingCategory {
+    PaymentLimit
+    Timeout
+    Retry
+    BusinessRule
+  }
+  enum ReconciliationStatus {
+    Open
+    Resolved
+  }
+}
+
+' =====================================================
+' MODULE 6: Biller Integration
+' =====================================================
+package "Module 6: Biller Integration" {
+
+  interface BillerAdapter <<interface>> {
+    inquireBill(service, inputValues)
+    submitPayment(payment)
+    queryPaymentStatus(billerReference)
+  }
+  class ElectroCoAdapter
+  class AquaCoAdapter
+  class TopUpNetAdapter
+
+  BillerAdapter <|.. ElectroCoAdapter
+  BillerAdapter <|.. AquaCoAdapter
+  BillerAdapter <|.. TopUpNetAdapter
+}
+
+' =====================================================
+' RELATIONSHIPS
+' =====================================================
+
+' ---- Module 1 ----
+User "1" -- "0..1" Wallet : owns >
+' [ADD] label clarified: the ledger records every financial movement
+Wallet "1" -- "0..*" LedgerEntry : records all movements >
+' [ADD] WalletTopUp relationships
+Wallet "1" -- "0..*" WalletTopUp : receives >
+User "1" -- "0..*" WalletTopUp : requests >
+' [ADD] a top-up generates ledger entries (0..1 / 0..*: pending or failed top-ups have none)
+WalletTopUp "0..1" -- "0..*" LedgerEntry : generates >
+
+' ---- Module 2 (links to Module 1 and Module 3) ----
+' [ADD] customer who pays vs agent who executes on behalf of the customer
+User "1" -- "0..*" Payment : pays as customer >
+User "0..1" -- "0..*" Payment : executes as agent >
+Wallet "1" -- "0..*" Payment : funds >
+Payment "0..1" -- "0..*" LedgerEntry : generates >
+BillerService "1" -- "0..*" Payment : paid via >
+' [ADD] label clarified: a payment may have a Hold
+Payment "1" -- "0..1" Hold : may reserve funds in >
+Payment "1" *-- "0..*" PaymentAttempt
+Payment "1" *-- "0..*" PaymentStatusHistory
+' [ADD] BillInquiry relationships
+User "1" -- "0..*" BillInquiry : requests >
+BillerService "1" -- "0..*" BillInquiry : receives >
+BillInquiry "0..1" -- "0..1" Payment : results in >
+
+' ---- Module 3 ----
+Biller "1" *-- "0..*" BillerService : offers >
+BillerService "1" *-- "0..*" ServiceInputField : requires >
+BillerService "1" -- "0..*" FeeRule : has >
+' [ADD FeeStrategy] FeeRule selects the strategy that matches its feeType (dependency, not stored data)
+FeeRule ..> FeeStrategy : selects by feeType >
+
+' ---- Module 4 ----
+' [ADD] label clarified: refund belongs to a Completed payment
+Payment "1" -- "0..*" Refund : refund of completed payment >
+User "1" -- "0..*" Refund : requests >
+' [ADD] label clarified: Support Employee reviews and approves the refund
+User "0..1" -- "0..*" Refund : approved by support >
+Payment "1" -- "0..1" AgentCommission : earns >
+User "1" -- "0..*" AgentCommission : agent earns >
+Payment "1" -- "0..*" Notification : triggers >
+User "1" -- "0..*" Notification : receives >
+
+' ---- Module 5 ----
+User "0..1" -- "0..*" AuditLog : performs >
+Biller "1" -- "0..*" ReconciliationRecord
+Payment "0..1" -- "0..*" ReconciliationRecord
+' [CHANGED] SettlementFile removed: the biller reports entries directly
+Biller "1" -- "0..*" SettlementEntry : reports >
+' [ADD] a settlement entry may match a payment
+SettlementEntry "0..*" -- "0..1" Payment : matches >
+ReconciliationRecord "0..1" -- "0..1" SettlementEntry : refers to >
+
+' ---- Module 6 ----
+Biller "1" -- "1" BillerAdapter : integrates via >
+
+' =====================================================
+' CONSTRAINT NOTES
+' =====================================================
+note bottom of User
+  {Wallet only if role = Customer or Agent}
+  {Payment.customer role = Customer}
+  {Payment.agent and AgentCommission.agent role = Agent}
+  {Refund.reviewer role = SupportEmployee}
+end note
+
+' [ADD] balances are calculated from ledger movements
+note bottom of Wallet
+  Balances are calculated from LedgerEntry.
+  They are never modified directly.
+end note
+
+' [ADD] list of movements the ledger records
+note bottom of LedgerEntry
+  Records every financial movement:
+  TopUp, Hold, Capture, Release, Refund, Commission.
+  Append-only: never updated or deleted.
+end note
+
+' [ADD] when a Hold exists
+note bottom of Hold
+  Created when funds are reserved for a payment.
+  Captured on success, released on failure,
+  kept while status is Unknown.
+end note
+
+' [ADD] refund rule
+note bottom of Refund
+  Only for Completed payments.
+  Needs Support Employee approval.
+  Hold release is NOT a Refund.
+end note
+
+note right of PaymentStatus
+  Values follow the State Diagram, Section 2.5.
+  Verify names and transitions against it.
+end note
+
+' [ADD FeeStrategy] how the strategy is chosen
+note bottom of FeeStrategy
+  Strategy pattern: FeeRule keeps the data,
+  each strategy holds one calculation.
+  feeType decides which strategy is used.
+  Fee values are never hardcoded.
+end note
+
+@enduml

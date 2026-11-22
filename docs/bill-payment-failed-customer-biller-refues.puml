@@ -1,0 +1,76 @@
+@startuml Seq2_Failed_Customer_Payment
+title Pay a Bill – Failed Customer Payment (Biller Refuses)
+autonumber
+hide footbox
+
+actor Customer
+participant "PayLink System" as PL
+participant Payment as P
+participant PaymentStatusHistory as PSH
+participant Wallet as W
+participant Hold as H
+participant Ledger as L
+participant BillerAdapter as BA
+participant "External Biller API" as API
+participant "Notification Provider" as NP
+
+Customer -> PL : submitPayment(serviceId, inputs, billAmount)
+activate PL
+note over PL, P
+  Input validation, fee calculation, Payment creation (Initiated),
+  fraud and balance checks, Hold + Ledger(HOLD), FundsHeld
+  are identical to Diagram 1.
+end note
+
+PL -> BA : submit(payment)
+activate BA
+PL -> P : updateStatus(SentToBiller)
+activate P
+P -> PSH : append(SentToBiller)
+deactivate P
+
+alt AquaCo (synchronous SOAP/XML)
+  BA -> API : SOAP XML request
+  activate API
+  API --> BA : XML fault / error code (e.g. amount above bill amount)
+  deactivate API
+else TopUpNet (asynchronous REST/JSON)
+  BA -> API : POST JSON request
+  API --> BA : "accepted"
+  API -> BA : callback: "failed" + reason
+else NetCo (daily batch CSV)
+  BA -> API : upload daily payment file
+  API -> BA : next-morning result file: payment unsuccessful
+end
+
+BA -> BA : map protocol error code to "refused"
+BA --> PL : refused(reason)
+deactivate BA
+
+PL -> P : updateStatus(Failed)
+activate P
+P -> PSH : append(Failed)
+deactivate P
+
+PL -> W : releaseHold(payment)
+activate W
+W -> H : release()
+activate H
+H --> W : released
+deactivate H
+W -> L : record(RELEASE, TotalAmount)
+activate L
+L --> W : ok
+deactivate L
+W --> PL : funds back in available balance
+deactivate W
+
+opt notifications enabled
+  PL -> NP : send(customer, "Payment failed", reason)
+  activate NP
+  NP --> PL : sent
+  deactivate NP
+end
+PL --> Customer : payment failed, funds available again
+deactivate PL
+@enduml

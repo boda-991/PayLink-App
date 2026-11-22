@@ -1,0 +1,4 @@
+@startuml Test_Diagram
+Alice -> Bob: Hello
+Bob --> Alice: Hi
+@enduml
