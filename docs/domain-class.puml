@@ -313,7 +313,18 @@ package "Module 5: Audit, Settings, Reconciliation and Settlement" {
     Open
     Resolved
   }
+  class SettlementFile {
+    +fileId: int
+    +billerId: int
+    +fileName: String
+    +receivedAt: DateTime
+    +fileDate: Date
+    +status: SettlementFileStatus
 }
+Biller "1" -- "0..*" SettlementFile
+SettlementFile "1" -- "0..*" SettlementEntry
+}
+
 
 ' =====================================================
 ' MODULE 6: Biller Integration
