@@ -1,0 +1,86 @@
+
+@startuml PayLink_Refund_Failed_Payment_Sequence
+' Phase 1: Failed Payment Hold Release
+' Separate from FR-27 completed-payment refunds
+
+hide footbox
+skinparam defaultFontName Arial
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+skinparam ParticipantPadding 12
+skinparam BoxPadding 8
+skinparam sequence {
+  ArrowColor #34465A
+  LifeLineBorderColor #7D8BA0
+  ParticipantBorderColor #34465A
+  ParticipantBackgroundColor #F7F9FC
+  GroupBorderColor #8B9AAE
+  GroupBackgroundColor #F7F9FC
+}
+
+title PayLink - Refund Failed Payment (Hold Release)
+
+participant "Biller / Retry /\nReconciliation" as Source
+control "Payment Service" as Pay
+control "Wallet Service" as Wallet
+database "PostgreSQL" as DB
+control "Notifications" as Notify
+actor Customer
+
+Source -> Pay : 1. Report outcome (reference, evidence, reason)
+Pay -> DB : 2. Begin transaction; lock payment and hold
+DB --> Pay : Payment status + hold status
+
+break Settlement lists payment as paid,\nbut PayLink records Failed or Refunded (HC-7)
+  Pay -> DB : Flag StatusMismatch for support;\nCOMMIT; no payment state change
+  Pay --> Source : Escalate for manual review
+end
+
+break Unknown without definitive proof of failure
+  Pay -> DB : Keep Unknown + Active hold; COMMIT
+  Pay --> Source : Retry or await reconciliation; no refund
+end
+
+break Completed, Rejected or already Refunded
+  Pay -> DB : Audit duplicate/conflicting outcome; COMMIT
+  Pay --> Source : No balance or state change
+end
+
+break No Active hold or invalid failure evidence
+  Pay -> DB : Audit inconsistency; COMMIT
+  Pay --> Source : No release; manual review if needed
+end
+
+opt Status = SentToBiller or Unknown
+  Pay -> DB : 3. Valid transition to Failed + history
+end
+
+note over Pay,Wallet
+  An existing Failed payment with an Active hold
+  can proceed to release.
+  Completed is final and cannot transition to Refunded.
+end note
+
+Pay -> Wallet : 4. Release Active hold exactly once
+
+Wallet -> DB : 5. Held -total; Available +total;\nHold = Released; Failed -> Refunded;\nappend ledger, history + audit; COMMIT
+
+Wallet --> Pay : Funds restored
+
+Pay -> Notify : 6. Queue failure SMS + Push (async)
+Notify --> Customer : 7. Failure notice (3 retries max)
+Pay --> Source : Outcome acknowledged
+
+note over Pay,DB
+  A settlement mismatch for Failed or Refunded
+  remains flagged for support review (HC-7).
+  No automatic reversal or recapture is allowed.
+
+  No refunds row is created: refunds belongs to
+  FR-27 approved refunds of Completed payments.
+
+  Duplicate outcomes cannot release funds twice.
+  All financial amounts use exact DECIMAL.
+end note
+
+@enduml

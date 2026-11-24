@@ -1,0 +1,135 @@
+
+@startuml PayLink_Pay_a_Bill_Sequence
+' Phase 1: Pay a Bill Sequence
+hide footbox
+skinparam defaultFontName Arial
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+skinparam ParticipantPadding 12
+skinparam BoxPadding 8
+skinparam sequence {
+  ArrowColor #34465A
+  LifeLineBorderColor #7D8BA0
+  ParticipantBorderColor #34465A
+  ParticipantBackgroundColor #F7F9FC
+  GroupBorderColor #8B9AAE
+  GroupBackgroundColor #F7F9FC
+}
+
+title PayLink - Pay a Bill (FR-8 to FR-19)
+
+actor "Customer / Agent" as Client
+control "Payment Service\n(FastAPI)" as Pay
+control "Wallet Service" as Wallet
+database "PostgreSQL" as DB
+control "Biller Adapter" as Adapter
+participant "Mock Biller" as Biller
+control "Notifications" as Notify
+
+== Inquiry and Quote ==
+
+Client -> Pay : 1. Inquire bill (service, input)
+Pay -> Adapter : 2. Validate service and inquire
+Adapter -> Biller : Protocol-specific inquiry
+Biller --> Adapter : Amount or error
+Adapter --> Pay : Normalized result
+
+break Invalid service or inquiry failure
+  Pay --> Client : Error; no payment or hold
+end
+
+Pay -> DB : 3. Save inquiry and fee quote
+Pay --> Client : Amount + fee = total
+
+== Idempotent Payment ==
+
+Client -> Pay : 4. Pay (inquiry, idempotency key)
+Pay -> DB : 5. Check (customer_id, key) + request_hash
+
+break Repeated key (HC-1)
+  Pay --> Client : Original result; 409 if payload differs
+end
+
+Pay -> Pay : 6. Recheck inquiry, quote and service
+
+break Invalid or stale quote
+  Pay --> Client : Re-inquire; no payment or hold
+end
+
+Pay -> DB : 7. Create Initiated payment + history\n(UNIQUE customer_id, idempotency_key)
+
+Pay -> Pay : 8. Check single/service limits, daily limit,\nvelocity and blocked status
+
+note right of Pay
+  Limits use bill amount, excluding fee.
+  Daily usage counts FundsHeld,
+  SentToBiller, Unknown and Completed.
+  Calendar day: Africa/Cairo.
+end note
+
+break Limit or fraud check fails (FR-18, FR-19)
+  Pay -> DB : Initiated -> Rejected; history + audit\nBlock 10m if velocity exceeded
+  Pay --> Client : Rejected with clear reason; no biller call
+end
+
+Pay -> Wallet : 9. Reserve amount + fee
+Wallet -> DB : Lock wallet; check ledger-derived balance
+
+break Insufficient funds (HC-4)
+  Pay -> DB : Initiated -> Rejected; history + audit
+  Pay --> Client : Rejected; no hold
+end
+
+Wallet -> DB : Atomically create Active hold + ledger + audit;\nInitiated -> FundsHeld
+Wallet --> Pay : FundsHeld (committed)
+
+Pay -> DB : 10. FundsHeld -> SentToBiller; log attempt
+Pay -> Adapter : 11. Submit unique payment_reference
+Adapter -> Biller : Protocol-specific payment
+
+== Biller Outcome ==
+
+alt Confirmed
+  Biller --> Adapter : Paid
+  Adapter --> Pay : Confirmed
+  Pay -> Wallet : 12. Capture hold, fee and commission if any
+  Wallet -> DB : Atomic ledger + audit;\nSentToBiller -> Completed
+  Pay -> Notify : Queue SMS + Push
+  Pay --> Client : Completed + receipt
+
+else Definitive refusal
+  Biller --> Adapter : Refused
+  Adapter --> Pay : Failure reason
+  Pay -> Wallet : 12. Release hold (refund-sequence.puml)
+  Wallet -> DB : SentToBiller -> Failed -> Refunded;\nrelease ledger + audit/history
+  Pay -> Notify : Queue failure SMS + Push
+  Pay --> Client : Refunded (failure); funds restored
+
+else No reply within 10 seconds (HC-2)
+  Adapter --> Pay : Timeout
+  Pay -> DB : SentToBiller -> Unknown;\nkeep Active hold; log timeout
+  Pay --> Client : Processing; funds remain held
+
+else Accepted asynchronously (TopUpNet)
+  Biller --> Adapter : Accepted
+  Adapter --> Pay : Await callback
+  Pay -> DB : Keep SentToBiller + Active hold
+  Pay --> Client : Processing; awaiting callback
+end
+
+note over Pay,DB
+  Idempotency is enforced atomically by the unique constraint.
+  Unknown retries: +1, +5, +15 minutes (max 3).
+  Confirmed -> Completed once.
+  Definitive failure -> Failed -> Refunded.
+  Inconclusive Unknown keeps its hold.
+  Duplicate callbacks never repeat charges (HC-6).
+end note
+
+note over Pay,Notify
+  Wallet postings, state changes and audit commit atomically.
+  SMS/Push delivery is asynchronous.
+  Failed notifications retry 3 times, then Undelivered.
+end note
+
+@enduml
