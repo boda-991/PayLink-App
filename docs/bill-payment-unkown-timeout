@@ -1,0 +1,95 @@
+@startuml Seq3_Unknown_Payment_Result
+title Pay a Bill – Unknown Payment Result (Timeout)
+autonumber
+hide footbox
+
+actor Customer
+participant "PayLink System" as PL
+participant Payment as P
+participant PaymentStatusHistory as PSH
+participant Wallet as W
+participant Hold as H
+participant Ledger as L
+participant BillerAdapter as BA
+participant "External Biller API" as API
+participant "Notification Provider" as NP
+
+note over PL, P
+  Steps up to FundsHeld are identical to Diagram 1.
+  Hold exists and HOLD is recorded in the Ledger.
+end note
+
+PL -> BA : submit(payment)
+activate BA
+BA -> API : send payment request
+activate API
+PL -> P : updateStatus(SentToBiller)
+activate P
+P -> PSH : append(SentToBiller)
+deactivate P
+
+... no answer within timeout ...
+
+PL -> P : updateStatus(Unknown)
+activate P
+P -> PSH : append(Unknown)
+deactivate P
+note right of PL
+  A timeout is NOT proof of failure.
+  Funds remain HELD: no Capture, no Release,
+  no automatic refund.
+end note
+opt notifications enabled
+  PL -> NP : send(customer, "Payment is being confirmed")
+  activate NP
+  NP --> PL : sent
+  deactivate NP
+end
+PL --> Customer : result pending
+deactivate API
+
+loop until a confirmed result is received
+  alt biller callback (e.g. TopUpNet)
+    API -> BA : callback(success | failed)
+  else retry inquiry
+    BA -> API : inquire(payment)
+    API --> BA : result
+  else settlement / reconciliation (e.g. NetCo)
+    API -> BA : result file (confirmed | refused | no payment found)
+  end
+end
+
+alt biller later confirms payment
+  BA --> PL : confirmed(billerRef)
+  PL -> P : updateStatus(Completed, billerRef)
+  activate P
+  P -> PSH : append(Completed)
+  deactivate P
+  PL -> W : captureHold(payment)
+  activate W
+  W -> H : capture()
+  W -> L : record(CAPTURE, TotalAmount)
+  W --> PL : captured
+  deactivate W
+else biller later refuses OR reconciliation finds no payment
+  BA --> PL : refused / not found
+  PL -> P : updateStatus(Failed)
+  activate P
+  P -> PSH : append(Failed)
+  deactivate P
+  PL -> W : releaseHold(payment)
+  activate W
+  W -> H : release()
+  W -> L : record(RELEASE, TotalAmount)
+  W --> PL : released
+  deactivate W
+end
+deactivate BA
+
+opt notifications enabled
+  PL -> NP : send(customer, final result)
+  activate NP
+  NP --> PL : sent
+  deactivate NP
+end
+@enduml

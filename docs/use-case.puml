@@ -1,0 +1,132 @@
+@startuml PayLink_Use_Case_Diagram
+left to right direction
+skinparam packageStyle rectangle
+skinparam shadowing false
+skinparam usecase {
+  BackgroundColor #FFFFFF
+  BorderColor #333333
+}
+
+' ---------- Primary actors ----------
+actor Customer
+actor Agent
+actor Admin
+actor "Support Employee" as Support
+
+' ---------- Secondary actors ----------
+actor "External Biller API" as Biller <<system>>
+actor "Notification Provider" as Notifier <<system>>
+
+rectangle "PayLink - Digital Bill Payment System" {
+
+  ' Shared
+  ' [MODIFIED] Log In is now shared by Customer, Agent, Admin, and Support Employee
+  usecase "Log In" as UC_Login
+
+  ' Customer
+  usecase "Register" as UC_Register
+  usecase "View Wallet" as UC_Wallet
+  usecase "Pay Bills" as UC_Pay
+  usecase "View Payment History" as UC_History
+  usecase "Request Refund" as UC_Refund
+
+  ' Agent
+  ' [NEW] Agent must identify the customer before paying on their behalf
+  usecase "Identify Customer" as UC_Identify
+  ' [NEW] Agent inquires about the bill before paying
+  usecase "Inquire Bill" as UC_Inquire
+  usecase "Pay Bill on Behalf\nof Customer" as UC_AgentPay
+  usecase "View Transactions" as UC_Trans
+  usecase "View Commissions" as UC_Comm
+  ' [NOTE] "Earn Commission" is NOT a use case: it is an automatic result of a successful payment
+
+  ' Admin
+  usecase "Manage Users" as UC_MUsers
+  usecase "Manage Billers" as UC_MBillers
+  usecase "Manage Services" as UC_MServices
+  usecase "Manage Fees" as UC_MFees
+  usecase "Manage Payment Limits" as UC_MLimits
+  usecase "Manage System Settings" as UC_MSettings
+  ' [NEW] Admin views daily reports (total payments, fees, commissions, failures per biller)
+  usecase "View Daily Reports" as UC_Reports
+
+  ' Support Employee
+  usecase "Search Payments" as UC_Search
+  usecase "Investigate Failed\nTransactions" as UC_Investigate
+  usecase "Handle Complaints" as UC_Complaints
+  ' [NEW] Support Employee reviews and approves refund requests
+  usecase "Approve Refund Request" as UC_Approve
+
+  ' System
+  usecase "Process Bill Payment" as UC_Process
+  usecase "Send Notification" as UC_Notify
+}
+
+' ---------- Customer ----------
+Customer -- UC_Register
+Customer -- UC_Login
+Customer -- UC_Wallet
+Customer -- UC_Pay
+Customer -- UC_History
+Customer -- UC_Refund
+
+' ---------- Agent ----------
+Agent -- UC_Login
+Agent -- UC_AgentPay
+' [NEW] Agent is associated with Inquire Bill
+Agent -- UC_Inquire
+Agent -- UC_Trans
+Agent -- UC_Comm
+
+' ---------- Admin ----------
+' [NEW] Admin can log in
+Admin -- UC_Login
+Admin -- UC_MUsers
+Admin -- UC_MBillers
+Admin -- UC_MServices
+Admin -- UC_MFees
+Admin -- UC_MLimits
+Admin -- UC_MSettings
+' [NEW] Admin - View Daily Reports
+Admin -- UC_Reports
+
+' ---------- Support Employee ----------
+' [NEW] Support Employee can log in
+Support -- UC_Login
+Support -- UC_Search
+Support -- UC_Investigate
+Support -- UC_Complaints
+' [NEW] Support Employee - Approve Refund Request
+Support -- UC_Approve
+
+' ---------- Include ----------
+UC_Pay ..> UC_Process : <<include>>
+UC_Pay ..> UC_Notify : <<include>>
+' [NEW] Identify Customer is a mandatory step before paying on behalf of a customer
+UC_AgentPay ..> UC_Identify : <<include>>
+' [NEW] Inquire Bill is mandatory before an agent payment (make it association only if optional)
+UC_AgentPay ..> UC_Inquire : <<include>>
+UC_AgentPay ..> UC_Process : <<include>>
+UC_AgentPay ..> UC_Notify : <<include>>
+' [NEW] Every refund request must be approved, so the approval is included
+UC_Refund ..> UC_Approve : <<include>>
+
+' ---------- Extend ----------
+' [REMOVED] Request Refund <<extend>> View Payment History (two independent goals)
+' [REMOVED] Investigate Failed Transactions <<extend>> Search Payments (kept as plain association)
+
+' ---------- External systems ----------
+UC_Process -- Biller
+' [NEW] Bill details come from the biller, so Inquire Bill connects to the Biller API
+UC_Inquire -- Biller
+UC_Notify -- Notifier
+
+' ---------- Commission rule (note, not a use case) ----------
+' [NEW] Explains the commission rule without adding a use case
+note right of UC_AgentPay
+  On successful payment:
+  Agent commission = 40% of service fee,
+  credited to the Agent's wallet.
+end note
+
+@enduml

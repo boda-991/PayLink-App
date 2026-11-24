@@ -1,0 +1,100 @@
+@startuml Seq5_Request_Funds_Return_Failed_Payment
+title Request Funds Return for a Failed Payment (Hold Release, not Refund)
+autonumber
+hide footbox
+
+actor Customer
+participant "PayLink System" as PL
+participant Payment as P
+participant PaymentStatusHistory as PSH
+participant Hold as H
+participant Wallet as W
+participant Ledger as L
+participant "Notification Provider" as NP
+
+Customer -> PL : login(credentials)
+activate PL
+PL --> Customer : authenticated
+
+Customer -> PL : selectPayment(paymentId)
+PL -> P : getDetails(paymentId, customerId)
+activate P
+P --> PL : payment details (status, ownerId)
+deactivate P
+
+Customer -> PL : requestFundsReturn(paymentId)
+
+PL -> PL : verify payment belongs to customer
+
+alt payment status <> Failed (Unknown, SentToBiller, Completed, ...)
+  note right of PL
+    Scenario C: rejected.
+    No Release, no Refund, no Ledger entry.
+    Unknown funds stay HELD until the biller
+    result is confirmed.
+    A Completed payment needs the separate
+    Refund operation, not this process.
+  end note
+  PL --> Customer : request rejected (payment is not Failed,\ncurrent status shown)
+
+else payment status = Failed
+  PL -> H : getStatus(paymentId)
+  activate H
+  H --> PL : holdStatus
+  deactivate H
+
+  alt holdStatus = Released
+    note right of PL
+      Scenario A: money already returned.
+      No Refund record. No second credit.
+    end note
+    PL -> L : findEntry(paymentId, RELEASE)
+    activate L
+    L --> PL : RELEASE entry (date, amount)
+    deactivate L
+    PL --> Customer : funds already returned to your\navailable balance (amount, date)
+
+  else holdStatus = Active (release was missed)
+    note right of PL
+      Scenario B: recovery of a missed Release.
+      Same Release operation as the normal
+      transition to Failed. Payment status
+      stays Failed.
+    end note
+    PL -> PL : confirm payment is genuinely Failed\n(PaymentStatusHistory shows biller refusal\nor reconciliation result)
+    PL -> PSH : getHistory(paymentId)
+    activate PSH
+    PSH --> PL : status history
+    deactivate PSH
+
+    opt Failed confirmed AND release permitted
+      PL -> W : releaseHold(paymentId)
+      activate W
+      W -> H : release()
+      activate H
+      H --> W : released
+      deactivate H
+      W -> L : record(RELEASE, amount)
+      activate L
+      L --> W : ok
+      deactivate L
+      W --> PL : funds back in available balance
+      deactivate W
+
+      PL --> Customer : funds released to your available balance
+    end
+
+    opt release not permitted or not confirmed
+      PL --> Customer : request under review,\nno funds moved yet
+    end
+  end
+
+  opt notifications enabled
+    PL -> NP : send(customer, outcome of request)
+    activate NP
+    NP --> PL : sent
+    deactivate NP
+  end
+end
+deactivate PL
+@enduml

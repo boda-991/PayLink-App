@@ -1,0 +1,62 @@
+@startuml PayLink_Payment_Lifecycle
+title PayLink – Payment State Machine (Section 2.5 – Payment Life Cycle)
+
+hide empty description
+skinparam shadowing false
+skinparam state {
+  BackgroundColor #F8F8F8
+  BorderColor #444444
+  ArrowColor #333333
+}
+skinparam state<<final>> {
+  BackgroundColor #E8E8E8
+  BorderColor #000000
+  BorderThickness 3
+}
+
+[*] --> Initiated : Payment created
+
+state Initiated
+state FundsHeld
+state SentToBiller
+state Unknown
+state Completed <<final>>
+state Rejected  <<final>>
+state Refunded  <<final>>
+state Failed
+
+FundsHeld : entry / Record HOLD in Ledger (reserve funds)
+Completed : entry / Convert HOLD to CAPTURE; record in Ledger
+Failed    : entry / RELEASE hold; record in Ledger
+Rejected  : no Hold, no Capture, no biller request
+Unknown   : funds remain HELD (no Capture, no Release, no refund)
+
+' ---- The eight authoritative transitions ----
+Initiated --> FundsHeld : Fraud checks pass AND wallet has enough funds\n[fraudPassed AND availableBalance >= amount]
+Initiated --> Rejected  : Fraud check fails OR funds insufficient\n[NOT fraudPassed OR availableBalance < amount]
+
+FundsHeld --> SentToBiller : Request sent to biller
+
+SentToBiller --> Completed : Biller confirms payment
+SentToBiller --> Failed    : Biller refuses payment
+SentToBiller --> Unknown   : No answer within timeout
+
+Unknown --> Completed : Biller later confirms payment\n(callback, retry, or settlement file)
+Unknown --> Failed    : Biller later refuses payment\nOR reconciliation finds no payment
+
+note right of Unknown
+  A timeout is NOT proof of failure.
+  Never refunded or released automatically.
+end note
+
+note bottom of Refunded
+  Final state. A refund of a Completed payment
+  is a separate operation (see Part 6, issue 1).
+end note
+
+note bottom of Failed
+  Hold Release is NOT a Refund.
+end note
+' Refund is a separate operation for a completed payment
+Completed --> Refunded : Refund successfully processed
+@enduml

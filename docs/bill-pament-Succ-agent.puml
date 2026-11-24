@@ -1,0 +1,131 @@
+@startuml Seq4_Successful_Agent_Payment
+title Pay a Bill – Successful Agent Payment
+autonumber
+hide footbox
+
+actor Agent
+participant "PayLink System" as PL
+participant BillerService as BS
+participant FeeRule as FR
+participant Payment as P
+participant PaymentStatusHistory as PSH
+participant Wallet as W
+participant Hold as H
+participant Ledger as L
+participant BillerAdapter as BA
+participant "External Biller API" as API
+participant "Notification Provider" as NP
+
+Agent -> PL : identifyCustomer(customerId)
+activate PL
+PL --> Agent : customer verified
+
+Agent -> PL : submitPayment(customerId, serviceId, inputs, billAmount)
+PL -> BS : validateInputs(inputs)
+activate BS
+BS --> PL : inputs valid
+deactivate BS
+
+PL -> FR : calculateFee(serviceId, billAmount)
+activate FR
+FR --> PL : fee
+deactivate FR
+PL -> PL : TotalAmount = BillAmount + Fee
+
+PL -> P : create(customerId, agentId, serviceId, billAmount, fee, total)
+activate P
+P -> PSH : append(Initiated)
+P --> PL : payment [status = Initiated]
+deactivate P
+note right of P : Payment is linked to the\nactual customer AND the agent
+
+PL -> W : getAvailableBalance(customerId)
+activate W
+W --> PL : availableBalance
+deactivate W
+PL -> PL : runFraudChecks(payment)
+
+alt fraud check fails OR availableBalance < TotalAmount
+  PL -> P : updateStatus(Rejected)
+  activate P
+  P -> PSH : append(Rejected)
+  deactivate P
+  note right of PL : No Hold, no Capture,\nno biller request
+  PL --> Agent : payment rejected
+else fraud passed AND availableBalance >= TotalAmount
+  PL -> W : placeHold(payment, TotalAmount)
+  activate W
+  W -> H : create(payment, TotalAmount)
+  activate H
+  H --> W : hold created
+  deactivate H
+  W -> L : record(HOLD, TotalAmount)
+  activate L
+  L --> W : ok
+  deactivate L
+  W --> PL : hold placed
+  deactivate W
+
+  PL -> P : updateStatus(FundsHeld)
+  activate P
+  P -> PSH : append(FundsHeld)
+  deactivate P
+
+  PL -> BA : submit(payment)
+  activate BA
+  PL -> P : updateStatus(SentToBiller)
+  activate P
+  P -> PSH : append(SentToBiller)
+  deactivate P
+
+  BA -> API : send request (SOAP / REST / batch per biller)
+  activate API
+  API --> BA : confirmation + billerRef
+  deactivate API
+  BA --> PL : confirmed(billerRef)
+  deactivate BA
+
+  PL -> P : updateStatus(Completed, billerRef)
+  activate P
+  P -> PSH : append(Completed)
+  deactivate P
+
+  PL -> W : captureHold(payment)
+  activate W
+  W -> H : capture()
+  activate H
+  H --> W : captured
+  deactivate H
+  W -> L : record(CAPTURE, TotalAmount)
+  activate L
+  L --> W : ok
+  deactivate L
+  W --> PL : captured
+  deactivate W
+
+  opt commission rule applies
+    PL -> PL : commission = 0.40 * fee
+    PL -> W : credit(agentWallet, commission)
+    activate W
+    W -> L : record(AGENT_COMMISSION, commission)
+    activate L
+    L --> W : ok
+    deactivate L
+    W --> PL : agent wallet credited
+    deactivate W
+  end
+
+  opt notifications enabled
+    PL -> NP : send(customer, "Payment completed")
+    activate NP
+    NP --> PL : sent
+    deactivate NP
+    PL -> NP : send(agent, "Payment completed")
+    activate NP
+    NP --> PL : sent
+    deactivate NP
+  end
+  PL --> Agent : payment completed (billerRef)
+end
+deactivate PL
+@enduml

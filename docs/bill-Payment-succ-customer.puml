@@ -1,0 +1,133 @@
+@startuml Seq1_Successful_Customer_Payment
+title Pay a Bill – Successful Customer Payment
+autonumber
+hide footbox
+
+actor Customer
+participant "PayLink System" as PL
+participant BillerService as BS
+participant FeeRule as FR
+participant Payment as P
+participant PaymentStatusHistory as PSH
+participant Wallet as W
+participant Hold as H
+participant Ledger as L
+participant BillerAdapter as BA
+participant "External Biller API" as API
+participant "Notification Provider" as NP
+
+Customer -> PL : selectBillerService(serviceId)
+activate PL
+PL -> BS : getRequiredFields(serviceId)
+activate BS
+BS --> PL : requiredFields
+deactivate BS
+PL --> Customer : show input form
+
+Customer -> PL : submitPayment(serviceId, inputs, billAmount)
+PL -> BS : validateInputs(inputs)
+activate BS
+BS --> PL : inputs valid
+deactivate BS
+
+PL -> FR : calculateFee(serviceId, billAmount)
+activate FR
+FR --> PL : fee
+deactivate FR
+PL -> PL : TotalAmount = BillAmount + Fee
+
+PL -> P : create(customerId, serviceId, billAmount, fee, total)
+activate P
+P -> PSH : append(Initiated)
+P --> PL : payment [status = Initiated]
+deactivate P
+
+PL -> W : getAvailableBalance(customerId)
+activate W
+W --> PL : availableBalance
+deactivate W
+PL -> PL : runFraudChecks(payment)
+
+alt fraud check fails OR availableBalance < TotalAmount
+  PL -> P : updateStatus(Rejected)
+  activate P
+  P -> PSH : append(Rejected)
+  deactivate P
+  note right of PL : No Hold, no Capture,\nno biller request
+  PL --> Customer : payment rejected
+else fraud passed AND availableBalance >= TotalAmount
+  PL -> W : placeHold(payment, TotalAmount)
+  activate W
+  W -> H : create(payment, TotalAmount)
+  activate H
+  H --> W : hold created
+  deactivate H
+  W -> L : record(HOLD, TotalAmount)
+  activate L
+  L --> W : ok
+  deactivate L
+  W --> PL : hold placed
+  deactivate W
+
+  PL -> P : updateStatus(FundsHeld)
+  activate P
+  P -> PSH : append(FundsHeld)
+  deactivate P
+
+  PL -> BA : submit(payment)
+  activate BA
+  BA --> PL : request dispatched
+  PL -> P : updateStatus(SentToBiller)
+  activate P
+  P -> PSH : append(SentToBiller)
+  deactivate P
+
+  alt AquaCo (synchronous SOAP/XML)
+    BA -> API : SOAP XML request over HTTP
+    activate API
+    API --> BA : XML response: confirmed + billerRef (2-4 s)
+    deactivate API
+  else TopUpNet (asynchronous REST/JSON)
+    BA -> API : POST JSON payment request
+    activate API
+    API --> BA : "accepted"
+    deactivate API
+    note right of BA : "accepted" is NOT Completed.\nPayment stays SentToBiller.
+    API -> BA : callback: "success" + billerRef
+  else NetCo (daily batch CSV)
+    BA -> API : upload daily payment file
+    note right of BA : Payment stays SentToBiller\nuntil next-morning result file
+    API -> BA : result file: payment successful + billerRef
+  end
+
+  BA --> PL : confirmed(billerRef)
+  deactivate BA
+
+  PL -> P : updateStatus(Completed, billerRef)
+  activate P
+  P -> PSH : append(Completed)
+  deactivate P
+
+  PL -> W : captureHold(payment)
+  activate W
+  W -> H : capture()
+  activate H
+  H --> W : captured
+  deactivate H
+  W -> L : record(CAPTURE, TotalAmount)
+  activate L
+  L --> W : ok
+  deactivate L
+  W --> PL : captured
+  deactivate W
+
+  opt notifications enabled
+    PL -> NP : send(customer, "Payment completed", billerRef)
+    activate NP
+    NP --> PL : sent
+    deactivate NP
+  end
+  PL --> Customer : payment completed (billerRef)
+end
+deactivate PL
+@enduml
