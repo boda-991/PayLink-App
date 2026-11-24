@@ -1,0 +1,330 @@
+@startuml PayLink_ERD
+' PayLink Phase 1 — relational data model (PostgreSQL / FastAPI)
+' Persistent entities from Person 2's Modules 1–5; behavioral interfaces excluded.
+hide circle
+skinparam linetype ortho
+skinparam shadowing false
+skinparam packageStyle rectangle
+skinparam backgroundColor #FFFFFF
+skinparam entity {
+  BackgroundColor #FFFFFF
+  BorderColor #333333
+  FontColor #222222
+}
+skinparam package {
+  BackgroundColor #F7F9FC
+  BorderColor #6E7C91
+}
+top to bottom direction
+
+package "Module 1: User, Wallet, Ledger and Top-Up" {
+  entity users {
+    * user_id : UUID <<PK>>
+    --
+    * full_name : VARCHAR(150)
+    * email : VARCHAR(254) <<UK>>
+    * phone_number : VARCHAR(20) <<UK>>
+    * password_hash : VARCHAR(255)
+    * role : VARCHAR(20)
+    verification_level : VARCHAR(10)
+    * is_blocked : BOOLEAN = false
+    blocked_until : TIMESTAMPTZ
+    * created_at : TIMESTAMPTZ
+  }
+
+  entity wallets {
+    * wallet_id : UUID <<PK>>
+    --
+    * user_id : UUID <<FK, UK>>
+    * created_at : TIMESTAMPTZ
+  }
+
+  entity ledger_entries {
+    * entry_id : UUID <<PK>>
+    --
+    * wallet_id : UUID <<FK>>
+    * entry_type : VARCHAR(20)
+    * balance_bucket : VARCHAR(12)
+    * amount : DECIMAL(18,2)
+    payment_id : UUID <<FK>>
+    top_up_id : UUID <<FK>>
+    refund_id : UUID <<FK>>
+    commission_id : UUID <<FK>>
+    * reason : TEXT
+    * created_at : TIMESTAMPTZ
+  }
+
+  entity wallet_top_ups {
+    * top_up_id : UUID <<PK>>
+    --
+    * wallet_id : UUID <<FK>>
+    * requester_id : UUID <<FK>>
+    * amount : DECIMAL(18,2)
+    * method : VARCHAR(20)
+    * status : VARCHAR(12)
+    * created_at : TIMESTAMPTZ
+    completed_at : TIMESTAMPTZ
+  }
+}
+
+package "Module 2: Inquiry and Payment Lifecycle" {
+  entity bill_inquiries {
+    * inquiry_id : UUID <<PK>>
+    --
+    * requester_id : UUID <<FK>>
+    * service_id : UUID <<FK>>
+    * customer_reference : VARCHAR(128)
+    * input_values : JSONB
+    amount : DECIMAL(18,2)
+    quoted_fee : DECIMAL(18,2)
+    * status : VARCHAR(12)
+    * created_at : TIMESTAMPTZ
+  }
+
+  entity payments {
+    * payment_id : UUID <<PK>>
+    --
+    * payment_reference : VARCHAR(64) <<UK>>
+    * customer_id : UUID <<FK>>
+    executing_agent_id : UUID <<FK>>
+    * wallet_id : UUID <<FK>>
+    * service_id : UUID <<FK>>
+    inquiry_id : UUID <<FK, UK>>
+    * customer_reference : VARCHAR(128)
+    * input_values : JSONB
+    * amount : DECIMAL(18,2)
+    * fee : DECIMAL(18,2)
+    * status : VARCHAR(20)
+    * idempotency_key : VARCHAR(128)
+    * request_hash : CHAR(64)
+    biller_reference : VARCHAR(128)
+    unknown_since : TIMESTAMPTZ
+    completed_at : TIMESTAMPTZ
+    * created_at : TIMESTAMPTZ
+  }
+
+  entity holds {
+    * hold_id : UUID <<PK>>
+    --
+    * payment_id : UUID <<FK, UK>>
+    * amount : DECIMAL(18,2)
+    * status : VARCHAR(12)
+    * created_at : TIMESTAMPTZ
+    resolved_at : TIMESTAMPTZ
+  }
+
+  entity payment_attempts {
+    * attempt_id : UUID <<PK>>
+    --
+    * payment_id : UUID <<FK>>
+    * attempt_kind : VARCHAR(15)
+    * attempt_number : INTEGER
+    * requested_at : TIMESTAMPTZ
+    responded_at : TIMESTAMPTZ
+    result : VARCHAR(12)
+    provider_event_id : VARCHAR(128)
+    next_retry_at : TIMESTAMPTZ
+    error_code : VARCHAR(64)
+  }
+
+  entity payment_status_history {
+    * history_id : UUID <<PK>>
+    --
+    * payment_id : UUID <<FK>>
+    from_status : VARCHAR(20)
+    * to_status : VARCHAR(20)
+    * changed_at : TIMESTAMPTZ
+    reason : TEXT
+  }
+}
+
+package "Module 3: Biller Catalog and Fees" {
+  entity billers {
+    * biller_id : UUID <<PK>>
+    --
+    * name : VARCHAR(100) <<UK>>
+    * is_active : BOOLEAN = true
+  }
+
+  entity biller_services {
+    * service_id : UUID <<PK>>
+    --
+    * biller_id : UUID <<FK>>
+    * name : VARCHAR(100)
+    * is_active : BOOLEAN = true
+    * min_amount : DECIMAL(18,2)
+    * max_amount : DECIMAL(18,2)
+  }
+
+  entity service_input_fields {
+    * field_id : UUID <<PK>>
+    --
+    * service_id : UUID <<FK>>
+    * field_name : VARCHAR(80)
+    * label : VARCHAR(100)
+    * is_required : BOOLEAN
+    validation_rule : TEXT
+  }
+
+  entity fee_rules {
+    * rule_id : UUID <<PK>>
+    --
+    * service_id : UUID <<FK>>
+    * fee_type : VARCHAR(15)
+    fixed_amount : DECIMAL(18,2)
+    percentage_rate : DECIMAL(9,6)
+    tier_definition : JSONB
+    promotion_start : TIMESTAMPTZ
+    promotion_end : TIMESTAMPTZ
+    * is_active : BOOLEAN
+  }
+}
+
+package "Module 4: Refund, Commission and Notification" {
+  entity refunds {
+    * refund_id : UUID <<PK>>
+    --
+    * payment_id : UUID <<FK>>
+    * requester_id : UUID <<FK>>
+    reviewer_id : UUID <<FK>>
+    * amount : DECIMAL(18,2)
+    * status : VARCHAR(12)
+    * request_reason : TEXT
+    review_notes : TEXT
+    * requested_at : TIMESTAMPTZ
+    reviewed_at : TIMESTAMPTZ
+  }
+
+  entity agent_commissions {
+    * commission_id : UUID <<PK>>
+    --
+    * payment_id : UUID <<FK, UK>>
+    * agent_id : UUID <<FK>>
+    * amount : DECIMAL(18,2)
+    * created_at : TIMESTAMPTZ
+  }
+
+  entity notifications {
+    * notification_id : UUID <<PK>>
+    --
+    * payment_id : UUID <<FK>>
+    * recipient_id : UUID <<FK>>
+    * channel : VARCHAR(10)
+    * message : TEXT
+    * delivery_status : VARCHAR(15)
+    * retry_count : INTEGER = 0
+    next_retry_at : TIMESTAMPTZ
+    last_error : TEXT
+    * created_at : TIMESTAMPTZ
+    sent_at : TIMESTAMPTZ
+  }
+}
+
+package "Module 5: Audit, Settings, Reconciliation and Settlement" {
+  entity audit_logs {
+    * audit_id : UUID <<PK>>
+    --
+    actor_id : UUID <<FK>>
+    * actor_type : VARCHAR(20)
+    * action_type : VARCHAR(80)
+    * entity_type : VARCHAR(80)
+    * entity_id : VARCHAR(128)
+    ledger_entry_id : UUID <<FK, UK>>
+    * reason : TEXT
+    details : JSONB
+    * created_at : TIMESTAMPTZ
+  }
+
+  entity system_settings {
+    * setting_key : VARCHAR(100) <<PK>>
+    --
+    * setting_value : TEXT
+    * category : VARCHAR(20)
+    description : TEXT
+    * updated_at : TIMESTAMPTZ
+  }
+
+  entity settlement_files {
+    * settlement_file_id : UUID <<PK>>
+    --
+    * biller_id : UUID <<FK>>
+    * settlement_date : DATE
+    * file_name : VARCHAR(255)
+    * file_checksum : CHAR(64)
+    * processing_status : VARCHAR(12)
+    * imported_at : TIMESTAMPTZ
+  }
+
+  entity settlement_entries {
+    * settlement_entry_id : UUID <<PK>>
+    --
+    * settlement_file_id : UUID <<FK>>
+    payment_id : UUID <<FK>>
+    * line_number : INTEGER
+    * payment_reference : VARCHAR(64)
+    * amount : DECIMAL(18,2)
+    * biller_status : VARCHAR(20)
+    * received_at : TIMESTAMPTZ
+  }
+
+  entity reconciliation_records {
+    * record_id : UUID <<PK>>
+    --
+    * biller_id : UUID <<FK>>
+    payment_id : UUID <<FK>>
+    settlement_entry_id : UUID <<FK, UK>>
+    * reconciliation_date : DATE
+    paylink_amount : DECIMAL(18,2)
+    biller_amount : DECIMAL(18,2)
+    * difference_amount : DECIMAL(18,2)
+    * discrepancy_type : VARCHAR(25)
+    * status : VARCHAR(12)
+    resolution_notes : TEXT
+    * detected_at : TIMESTAMPTZ
+    resolved_at : TIMESTAMPTZ
+  }
+}
+
+' ==== Relational FK cardinalities (symbol next to entity describes its multiplicity) ====
+users ||--o| wallets : user_id
+wallets ||--o{ ledger_entries : wallet_id
+wallets ||--o{ wallet_top_ups : wallet_id
+users ||--o{ wallet_top_ups : requester_id
+wallet_top_ups |o--o{ ledger_entries : top_up_id
+
+users ||--o{ bill_inquiries : requester_id
+biller_services ||--o{ bill_inquiries : service_id
+users ||--o{ payments : customer_id
+users |o--o{ payments : executing_agent_id
+wallets ||--o{ payments : wallet_id
+biller_services ||--o{ payments : service_id
+bill_inquiries |o--o| payments : inquiry_id
+payments |o--o{ ledger_entries : payment_id
+payments ||--o| holds : payment_id
+payments ||--o{ payment_attempts : payment_id
+payments ||--o{ payment_status_history : payment_id
+
+billers ||--o{ biller_services : biller_id
+biller_services ||--o{ service_input_fields : service_id
+biller_services ||--o{ fee_rules : service_id
+
+payments ||--o{ refunds : payment_id
+users ||--o{ refunds : requester_id
+users |o--o{ refunds : reviewer_id
+refunds |o--o{ ledger_entries : refund_id
+payments ||--o| agent_commissions : payment_id
+users ||--o{ agent_commissions : agent_id
+agent_commissions |o--o{ ledger_entries : commission_id
+payments ||--o{ notifications : payment_id
+users ||--o{ notifications : recipient_id
+
+users |o--o{ audit_logs : actor_id
+ledger_entries |o--o| audit_logs : ledger_entry_id
+billers ||--o{ settlement_files : biller_id
+settlement_files ||--o{ settlement_entries : settlement_file_id
+payments |o--o{ settlement_entries : payment_id
+billers ||--o{ reconciliation_records : biller_id
+payments |o--o{ reconciliation_records : payment_id
+settlement_entries |o--o| reconciliation_records : settlement_entry_id
+
+@enduml
