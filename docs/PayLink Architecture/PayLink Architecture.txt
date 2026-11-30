@@ -1,8 +1,9 @@
 PayLink Architecture
 1. Architecture
-- Layered Modular Monolith: one application, divided into clear modules.
-- In-process Event Bus: used for Notifications and Reconciliation-related events.
-- No broker technology has been chosen.
+- Layered Modular Monolith: One application divided into clear modules.
+- Event-Driven Communication: Modules communicate using events.
+- Redis Streams: Used to publish, store, and receive events.
+- No separate microservices: All modules remain inside the same application.
 2. Why This Architecture?
 The brief allows a layered or hexagonal modular monolith and asks for at least six separate modules.
 
