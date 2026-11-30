@@ -1,0 +1,75 @@
+PayLink Architecture
+1. Architecture
+- Layered Modular Monolith: one application, divided into clear modules.
+- In-process Event Bus: used for Notifications and Reconciliation-related events.
+- No broker technology has been chosen.
+2. Why This Architecture?
+The brief allows a layered or hexagonal modular monolith and asks for at least six separate modules.
+
+The modules have their own packages, tests, and public interfaces. This keeps them separate and makes changes easier.
+
+Notifications and Reconciliation use events. The main payment flow uses direct calls because its steps must happen in order, including holding funds before contacting the biller.
+3. Modules
+Module	Responsibility
+Accounts and Wallet	Accounts, wallets, ledger, holds, top-ups, refunds
+Biller Catalog	Billers, services, required fields, limits
+Payment Processing	Payment flow and payment states
+Biller Integration	Biller APIs, adapters, callbacks, retries
+Fees and Commissions	Fees and agent commissions
+Notifications	SMS, email, push messages and retries
+Fraud Checks	Payment checks and limits
+Reconciliation	Compare settlement files with payment records and report differences
+
+
+4. Communication
+Direct calls
+Payment Processing calls these modules through their public interfaces:
+- Accounts and Wallet
+- Biller Catalog
+- Fees and Commissions
+- Fraud Checks
+- Biller Integration
+These calls are used for the ordered payment steps.
+
+The TopUpNet callback also reaches Payment Processing through a small interface defined by Payment Processing.
+Events
+Event	Published by	Listener
+PaymentCompleted	Payment Processing	Notifications
+PaymentFailed	Payment Processing	Notifications
+PaymentRejected	Payment Processing	Notifications
+Reconciliation result	Reconciliation	Payment Processing
+
+
+Reconciliation runs nightly or when the settlement file arrives. It does not listen to payment events. It publishes its results so Payment Processing can update payments.
+
+For Unknown payments, the customer receives a response saying the payment is still being processed.
+5. Architecture Decision Records (ADRs)
+ADR-001 — Architecture Style
+- Decision: Use a Layered Modular Monolith.
+- Why: It follows the brief and keeps modules separate while keeping the payment flow in one application.
+- Alternative: Full microservices.
+- Trade-off: Simpler to build and test, but modules must stay separate through clear boundaries.
+ADR-002 — How Modules Communicate
+- Decision: Use direct calls for the main payment flow and an in-process event bus for Notifications and Reconciliation results.
+- Why: Payment steps must happen in order. Events allow Notifications and Payment Processing to react to results without blocking the main flow.
+- Alternative: Use direct calls for everything, or events for everything.
+- Trade-off: We use two communication styles. In-process events can be lost if the application crashes.
+ADR-003 — Recovering Lost Reconciliation Results
+- Problem: An event may be lost if the application crashes before it is processed.
+- Decision: Save reconciliation results before publishing them. Results can be retried if needed.
+- Why: This helps recover results after a crash.
+- Trade-off: Results must be saved and checked before processing them again.
+ADR-004 — Callbacks and Duplicate Results
+- Problem: Biller Integration calls Payment Processing for callbacks, creating a dependency cycle. Duplicate results could also cause a hold to be captured or released more than once.
+- Decision: Payment Processing defines a small interface for callback results. It also checks result IDs and payment status before processing a result.
+- Why: This keeps dependencies clearer and prevents duplicate captures or releases.
+- Trade-off: The system needs to track processed result IDs and check payment status.
+6. Confirmed Requirements and Team Decisions
+Confirmed by the brief
+- Use a layered or hexagonal modular monolith first.
+- Have at least six modules with their own packages, tests, and public interfaces.
+- Notifications and Reconciliation should become event-driven or service-based.
+- Notify customers about completed and failed payments.
+- Retry failed notifications three times.
+- Reconciliation compares settlement files with PayLink records.
+- Holds must be captured or released only once, and duplicate callbacks must be ignored.
