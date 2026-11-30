@@ -46,26 +46,29 @@ Reconciliation runs nightly or when the settlement file arrives. It does not lis
 For Unknown payments, the customer receives a response saying the payment is still being processed.
 5. Architecture Decision Records (ADRs)
 ADR-001 — Architecture Style
-- Decision: Use a Layered Modular Monolith.
-- Why: It follows the brief and keeps modules separate while keeping the payment flow in one application.
-- Alternative: Full microservices.
-- Trade-off: Simpler to build and test, but modules must stay separate through clear boundaries.
-ADR-002 — How Modules Communicate
-- Decision: Use direct calls for the main payment flow and an in-process event bus for Notifications and Reconciliation results.
-- Why: Payment steps must happen in order. Events allow Notifications and Payment Processing to react to results without blocking the main flow.
-- Alternative: Use direct calls for everything, or events for everything.
-- Trade-off: We use two communication styles. In-process events can be lost if the application crashes.
-ADR-003 — Recovering Lost Reconciliation Results
-- Problem: An event may be lost if the application crashes before it is processed.
-- Decision: Save reconciliation results before publishing them. Results can be retried if needed.
-- Why: This helps recover results after a crash.
-- Trade-off: Results must be saved and checked before processing them again.
-ADR-004 — Callbacks and Duplicate Results
-- Problem: Biller Integration calls Payment Processing for callbacks, creating a dependency cycle. Duplicate results could also cause a hold to be captured or released more than once.
-- Decision: Payment Processing defines a small interface for callback results. It also checks result IDs and payment status before processing a result.
-- Why: This keeps dependencies clearer and prevents duplicate captures or releases.
-- Trade-off: The system needs to track processed result IDs and check payment status.
-6. Confirmed Requirements and Team Decisions
+- Decision: Layered Modular Monolith with separate asynchronous workers.
+- Alternative A: Full microservices from day one.
+- Alternative B: Unstructured monolith.
+- Trade-off: Modular Monolith reduces distributed complexity while keeping clear module boundaries. It requires code reviews and dependency rules to prevent modules from becoming mixed.
+ADR-002 — Module Communication
+- Decision: Use direct calls for the main payment flow and Redis Streams for asynchronous communication.
+- Alternative A: Use direct calls for all communication.
+- Alternative B: Use events for all communication.
+- Trade-off: Direct calls make the payment process easier to follow, while Redis Streams supports asynchronous tasks. Both communication styles require clear rules to avoid confusion.
+ADR-003 — Data Ownership
+- Decision: Each module owns and manages its own data.
+- Alternative A: One shared database where all modules can directly modify all tables.
+- Alternative B: Separate databases for every module.
+- Trade-off: Module ownership reduces unwanted dependencies and protects data consistency. Using one database is simpler, but modules must access other modules' data through their public interfaces.
+ADR-004 — Recovering Reconciliation Results
+- Decision: Save reconciliation results before publishing events, then retry publishing if needed.
+- Alternative A: Publish results without saving them.
+- Alternative B: Save results and retry failed publishing.
+- Trade-off: Saving results helps recover from application failures and prevents losing reconciliation results. However, it requires extra storage and retry handling.
+- Decision: Save reconciliation results before publishing events, then retry publishing if needed.
+- Alternative A: Publish results without saving them.
+- Alternative B: Save results and retry failed publishing.
+- Trade-off: Saving results helps recover from application failures and prevents losing reconciliation results. However, it requires extra storage and retry handling.
 Confirmed by the brief
 - Use a layered or hexagonal modular monolith first.
 - Have at least six modules with their own packages, tests, and public interfaces.
