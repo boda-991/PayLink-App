@@ -1,4 +1,3 @@
-
 # main.py
 from fastapi import FastAPI
 
@@ -19,6 +18,10 @@ class Application:
             version="1.0.0",
             telemetry={"logs": False}
         )
+
+        @self.app.get("/health")
+        def health_check():
+            return {"status": "ok"}
 
         register_error_handlers(self.app)
 

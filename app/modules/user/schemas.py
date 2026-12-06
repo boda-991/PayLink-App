@@ -2,14 +2,14 @@
 
 from typing import Literal
 
-from pydantic import ConfigDict, BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from app.modules.user.dtos import (
     BlockUserDTO,
     LoginDTO,
     RegisterUserDTO,
-    UserDTO,
     Role,
+    UserDTO,
 )
 
 

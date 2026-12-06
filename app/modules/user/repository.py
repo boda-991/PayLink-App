@@ -86,24 +86,23 @@ class UserRepository:
                 created_at
         """
 
-        with self._connection() as conn:
-            with conn.cursor(
-                cursor_factory=psycopg2.extras.RealDictCursor
-            ) as cur:
-                cur.execute(
-                    query,
-                    (
-                        dto.national_id,
-                        dto.full_name,
-                        str(dto.email),
-                        dto.phone_number,
-                        password_hash,
-                        dto.role.value,
-                        VerificationLevel.Basic.value,
-                    ),
-                )
+        with self._connection() as conn, conn.cursor(
+            cursor_factory=psycopg2.extras.RealDictCursor
+        ) as cur:
+            cur.execute(
+                query,
+                (
+                    dto.national_id,
+                    dto.full_name,
+                    str(dto.email),
+                    dto.phone_number,
+                    password_hash,
+                    dto.role.value,
+                    VerificationLevel.Basic.value,
+                ),
+            )
 
-                row = cur.fetchone()
+            row = cur.fetchone()
 
         return self._to_user(row)
 
@@ -129,12 +128,11 @@ class UserRepository:
             WHERE email = %s
         """
 
-        with self._connection() as conn:
-            with conn.cursor(
-                cursor_factory=psycopg2.extras.RealDictCursor
-            ) as cur:
-                cur.execute(query, (str(email),))
-                row = cur.fetchone()
+        with self._connection() as conn, conn.cursor(
+            cursor_factory=psycopg2.extras.RealDictCursor
+        ) as cur:
+            cur.execute(query, (str(email),))
+            row = cur.fetchone()
 
         if row is None:
             return None
@@ -164,12 +162,11 @@ class UserRepository:
             WHERE user_id = %s
         """
 
-        with self._connection() as conn:
-            with conn.cursor(
-                cursor_factory=psycopg2.extras.RealDictCursor
-            ) as cur:
-                cur.execute(query, (user_id,))
-                row = cur.fetchone()
+        with self._connection() as conn, conn.cursor(
+            cursor_factory=psycopg2.extras.RealDictCursor
+        ) as cur:
+            cur.execute(query, (user_id,))
+            row = cur.fetchone()
 
         return self._to_user(row)
 
@@ -196,12 +193,11 @@ class UserRepository:
             LIMIT %s OFFSET %s
         """
 
-        with self._connection() as conn:
-            with conn.cursor(
-                cursor_factory=psycopg2.extras.RealDictCursor
-            ) as cur:
-                cur.execute(query, (limit, offset))
-                rows = cur.fetchall()
+        with self._connection() as conn, conn.cursor(
+            cursor_factory=psycopg2.extras.RealDictCursor
+        ) as cur:
+            cur.execute(query, (limit, offset))
+            rows = cur.fetchall()
 
         return [self._to_user(row) for row in rows]
 
@@ -228,15 +224,14 @@ class UserRepository:
                 created_at
         """
 
-        with self._connection() as conn:
-            with conn.cursor(
-                cursor_factory=psycopg2.extras.RealDictCursor
-            ) as cur:
-                cur.execute(
-                    query,
-                    (verification_level.value, user_id),
-                )
-                row = cur.fetchone()
+        with self._connection() as conn, conn.cursor(
+            cursor_factory=psycopg2.extras.RealDictCursor
+        ) as cur:
+            cur.execute(
+                query,
+                (verification_level.value, user_id),
+            )
+            row = cur.fetchone()
 
         return self._to_user(row)
 
@@ -266,14 +261,13 @@ class UserRepository:
                 created_at
         """
 
-        with self._connection() as conn:
-            with conn.cursor(
-                cursor_factory=psycopg2.extras.RealDictCursor
-            ) as cur:
-                cur.execute(
-                    query,
-                    (is_blocked, blocked_until, user_id),
-                )
-                row = cur.fetchone()
+        with self._connection() as conn, conn.cursor(
+            cursor_factory=psycopg2.extras.RealDictCursor
+        ) as cur:
+            cur.execute(
+                query,
+                (is_blocked, blocked_until, user_id),
+            )
+            row = cur.fetchone()
 
         return self._to_user(row)

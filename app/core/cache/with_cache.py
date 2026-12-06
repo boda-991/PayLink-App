@@ -1,11 +1,13 @@
 # app/core/cache/with_cache.py
 import json
 
+import redis
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
 from app.core.cache import cache_provider
+from app.core.logger import logger
 
 
 class WithCacheMiddleware(BaseHTTPMiddleware):
@@ -32,18 +34,22 @@ class WithCacheMiddleware(BaseHTTPMiddleware):
 
         try:
             cached = self.provider.get(key)
-        except Exception:
+        except redis.exceptions.RedisError as exc:
+            logger.error(exc, {"operation": "cache_get"})
             cached = None
+
         if cached is not None:
             return JSONResponse(content=json.loads(cached))
 
         response = await call_next(request)
         body = b"".join([chunk async for chunk in response.body_iterator])
+
         if response.status_code == 200:
             try:
                 self.provider.set(key, body.decode(), self.ttl)
-            except Exception:
-                pass
+            except redis.exceptions.RedisError as exc:
+                logger.error(exc, {"operation": "cache_set"})
+
         return Response(
             content=body,
             status_code=response.status_code,

@@ -1,6 +1,6 @@
 
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock, patch
 
 import pytest
@@ -17,12 +17,10 @@ from app.modules.user.dtos import (
 from app.modules.user.service import (
     EmailAlreadyExistsError,
     InvalidCredentialsError,
-    PhoneAlreadyExistsError,
     UserBlockedError,
     UserNotFoundError,
     UserService,
 )
-
 
 # ---------- Test helpers ----------
 
@@ -40,7 +38,7 @@ def make_user(
         verification_level=verification_level,
         is_blocked=is_blocked,
         blocked_until=blocked_until,
-        created_at=datetime.now(timezone.utc),
+        created_at=datetime.now(UTC),
     )
 
 
@@ -74,14 +72,12 @@ def test_register_success(service, repository):
     result = service.register(make_register_dto())
 
     assert result == user
-
     repository.create_user.assert_called_once()
 
     saved_dto, password_hash = repository.create_user.call_args.args
 
     assert saved_dto.email == "sara@example.com"
     assert password_hash != "secret123"
-
     assert service._verify_password("secret123", password_hash)
 
 
@@ -168,7 +164,7 @@ def test_login_blocked_user(service, repository):
 
 
 def test_login_expired_block_is_cleared(service, repository):
-    expired_time = datetime.now(timezone.utc) - timedelta(hours=1)
+    expired_time = datetime.now(UTC) - timedelta(hours=1)
 
     blocked_user = make_user(
         is_blocked=True,
@@ -214,7 +210,6 @@ def test_get_user_success(service, repository):
     result = service.get_user(user.user_id)
 
     assert result == user
-
     repository.get_by_id.assert_called_once_with(user.user_id)
 
 
@@ -235,7 +230,6 @@ def test_list_users_success(service, repository):
     result = service.list_users(limit=10, offset=0)
 
     assert result == users
-
     repository.list_users.assert_called_once_with(10, 0)
 
 

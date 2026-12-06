@@ -2,7 +2,7 @@
 import json
 import traceback
 from contextvars import ContextVar
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 # Set by CorrelationIdMiddleware for the duration of each request;
 # every log line then carries it automatically.
@@ -34,7 +34,7 @@ class Logger:
         payload = {
             "level": level,
             "message": str(message),
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(UTC).isoformat(),
         }
         correlation_id = correlation_id_var.get()
         if correlation_id:

@@ -1,7 +1,7 @@
 # app/modules/user/service.py
 
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import bcrypt
 import psycopg2.errors
@@ -9,7 +9,6 @@ import psycopg2.errors
 from app.core.errors import AppError
 from app.core.jwt import create_access_token
 from app.core.logger import logger
-
 from app.modules.user.dtos import (
     BlockUserDTO,
     LoginDTO,
@@ -18,7 +17,6 @@ from app.modules.user.dtos import (
     UserDTO,
     VerificationLevel,
 )
-
 from app.modules.user.repository import UserRepository
 
 
@@ -142,7 +140,7 @@ class UserService:
         if user.is_blocked:
             if (
                 user.blocked_until is None
-                or user.blocked_until > datetime.now(timezone.utc)
+                or user.blocked_until > datetime.now(UTC)
             ):
                 raise UserBlockedError()
 

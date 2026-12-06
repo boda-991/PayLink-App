@@ -1,0 +1,3 @@
+[tool.ruff.lint.per-file-ignores]
+"app/core/auth/authmiddleware.py" = ["B008"]
+"app/core/authmiddleware.py" = ["B008"]

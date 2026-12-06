@@ -7,12 +7,7 @@ from app.core.logger import logger
 
 
 class RedisConnectionProvider:
-    """Cache provider backed by Redis, with an in-memory fallback.
-
-    If Redis is unreachable at startup (e.g. not in docker-compose
-    yet), the app keeps running on a local dict and logs a warning
-    instead of crashing. Same get/set/delete shape either way.
-    """
+    """Cache provider backed by Redis, with an in-memory fallback."""
 
     def __init__(self, host: str, port: int, password: str | None = None, client=None):
         self._memory: dict[str, tuple[str, float]] = {}
@@ -23,11 +18,12 @@ class RedisConnectionProvider:
             decode_responses=True,
             socket_connect_timeout=2,
         )
+
         try:
             self._client.ping()
             self._use_redis = True
             logger.info("Redis connected", {"host": host, "port": port})
-        except Exception as exc:
+        except redis.exceptions.RedisError as exc:
             self._use_redis = False
             logger.error(exc, {"fallback": "in-memory cache"})
 
@@ -40,13 +36,16 @@ class RedisConnectionProvider:
     def get(self, key: str) -> str | None:
         if self._use_redis:
             return self._client.get(key)
+
         item = self._memory.get(key)
         if item is None:
             return None
+
         value, expires_at = item
         if time.monotonic() > expires_at:
             del self._memory[key]
             return None
+
         return value
 
     def delete(self, key: str) -> None:

@@ -1,11 +1,13 @@
 # app/core/idempotency.py
 import json
 
+import redis
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
 from app.core.cache import cache_provider
+from app.core.logger import logger
 
 
 class IdempotencyMiddleware(BaseHTTPMiddleware):
@@ -41,10 +43,13 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
             )
 
         key = f"{request.method}:{request.url.path}:{idempotency_key}"
+
         try:
             cached = self.provider.get(key)
-        except Exception:
+        except redis.exceptions.RedisError as exc:
+            logger.error(exc, {"operation": "idempotency_get"})
             cached = None
+
         if cached is not None:
             data = json.loads(cached)
             return Response(
@@ -54,9 +59,8 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
             )
 
         response = await call_next(request)
-        # BaseHTTPMiddleware streams the body; consume it so it can be
-        # stored, then rebuild an equivalent response to send on.
         body = b"".join([chunk async for chunk in response.body_iterator])
+
         if 200 <= response.status_code < 300:
             try:
                 self.provider.set(
@@ -64,8 +68,9 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
                     json.dumps({"status": response.status_code, "body": body.decode()}),
                     self.ttl,
                 )
-            except Exception:
-                pass
+            except redis.exceptions.RedisError as exc:
+                logger.error(exc, {"operation": "idempotency_set"})
+
         return Response(
             content=body,
             status_code=response.status_code,

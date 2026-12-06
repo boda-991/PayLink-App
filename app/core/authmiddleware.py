@@ -5,9 +5,8 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.core.jwt import decode_access_token
-from app.modules.user.dtos import UserDTO, Role
+from app.modules.user.dtos import Role, UserDTO
 from app.modules.user.repository import UserRepository
-
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
