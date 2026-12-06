@@ -221,4 +221,11 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Postman
 postman/.dependencies/
+
+# Test coverage
+.coverage
+coverage.xml
+htmlcov/
