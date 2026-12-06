@@ -1,25 +1,46 @@
 services:
   db:
     image: postgres:16
+    container_name: paylink_db
+    restart: unless-stopped
     environment:
-      POSTGRES_USER: paylink
-      POSTGRES_PASSWORD: paylink
-      POSTGRES_DB: paylink
+      POSTGRES_USER: paylink_user
+      POSTGRES_PASSWORD: paylink_pass
+      POSTGRES_DB: paylink_db
+    ports:
+      - "5432:5432"
     volumes:
-      - dbdata:/var/lib/postgresql/data
+      - paylink_pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U paylink"]
+      test: ["CMD-SHELL", "pg_isready -U paylink_user -d paylink_db"]
       interval: 5s
+      timeout: 5s
       retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: paylink_redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
   app:
     build: .
     ports:
       - "8000:8000"
     environment:
-      DATABASE_URL: postgresql://paylink:paylink@db:5432/paylink
+      DATABASE_URL: postgresql://paylink_user:paylink_pass@db:5432/paylink_db
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
     depends_on:
       db:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
@@ -29,4 +50,4 @@ services:
       start_period: 10s
 
 volumes:
-  dbdata:
+  paylink_pgdata:

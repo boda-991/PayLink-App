@@ -1,0 +1,21 @@
+For PayLink, I recommend Redis Streams as your messaging technology.
+
+Redis Streams is a feature inside Redis that works as a message broker.
+
+Your choices would be:
+- Backend: FastAPI
+- Database: PostgreSQL
+- Message broker: Redis (using Redis Streams)
+- Deployment: Docker Compose
+Why Redis Streams?
+1. Stores events until they are processed.
+2. Supports multiple consumers.
+3. Allows retrying unprocessed messages.
+4. Helps with the Lost Events problem.
+5. Easy to run using Docker Compose.
+How PayLink will use it
+1. Payment Processing publishes PaymentCompleted.
+2. Redis Streams stores the event.
+3. Notifications reads the event.
+4. Notifications sends a message to the customer.
+Final decision: Use Redis Streams as the message broker for PayLink.
