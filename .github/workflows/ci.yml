@@ -11,6 +11,10 @@ jobs:
   build-test:
     runs-on: ubuntu-latest
 
+    env:
+      DATABASE_URL: postgresql://paylink:paylink@localhost:5432/paylink_test
+      JWT_SECRET_KEY: ci-only-test-secret-not-for-production
+
     services:
       postgres:
         image: postgres:16
@@ -43,9 +47,6 @@ jobs:
         run: ruff check .
 
       - name: Run tests with coverage
-        env:
-          DATABASE_URL: postgresql://paylink:paylink@localhost:5432/paylink_test
-          JWT_SECRET_KEY: ci-only-test-secret-not-for-production
         run: pytest -q --cov=app --cov-report=term --cov-report=xml
 
       - name: Build Docker image
