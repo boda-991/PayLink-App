@@ -4,3 +4,9 @@ psycopg2-binary
 pytest
 httpx
 ruff
+sqlalchemy
+pydantic-settings
+redis
+email-validator
+bcrypt
+PyJWT

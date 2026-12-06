@@ -1,8 +1,53 @@
+
+# main.py
 from fastapi import FastAPI
 
-app = FastAPI(title="PayLink")
+from app.core.correlation_id import CorrelationIdMiddleware
+from app.core.error_handler import register_error_handlers
+from app.core.idempotency import IdempotencyMiddleware
+from app.core.logger import logger
+from app.router import AppRouter
 
 
-@app.get("/health")
-def health():
-    return {"status": "ok"}
+class Application:
+
+    _instance = None
+
+    def __init__(self):
+        self.app = FastAPI(
+            title="PayLink API",
+            version="1.0.0",
+            telemetry={"logs": False}
+        )
+
+        register_error_handlers(self.app)
+
+        # Middleware runs outermost-first: correlation id wraps everything,
+        # idempotency guards payment writes (BR-14) once that module lands.
+        self.app.add_middleware(
+            IdempotencyMiddleware,
+            protected_prefixes=("/payments",)
+        )
+        self.app.add_middleware(CorrelationIdMiddleware)
+
+        logger.info("PayLink API started")
+
+        self._register_routers()
+
+    @classmethod
+    def get_instance(cls):
+        if cls._instance is None:
+            cls._instance = cls()
+
+        return cls._instance
+
+    def _register_routers(self):
+        self.app.include_router(
+            AppRouter.get_instance().get_router()
+        )
+
+    def get_app(self):
+        return self.app
+
+
+app = Application.get_instance().get_app()
