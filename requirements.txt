@@ -10,3 +10,4 @@ redis
 email-validator
 bcrypt
 PyJWT
+pytest-cov

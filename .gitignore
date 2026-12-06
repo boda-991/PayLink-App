@@ -229,3 +229,6 @@ postman/.dependencies/
 .coverage
 coverage.xml
 htmlcov/
+.coverage
+coverage.xml
+htmlcov/S
