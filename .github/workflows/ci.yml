@@ -60,5 +60,5 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Deploy with health check and rollback
-        shell: bash
-        run: bash scripts/deploy.sh
+        shell: powershell
+        run: '& "C:\Program Files\Git\bin\bash.exe" scripts/deploy.sh'
