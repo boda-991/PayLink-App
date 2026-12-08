@@ -31,12 +31,14 @@ services:
 
   app:
     build: .
+    image: paylink-app:latest
     ports:
       - "8000:8000"
     environment:
       DATABASE_URL: postgresql://paylink_user:paylink_pass@db:5432/paylink_db
       REDIS_HOST: redis
       REDIS_PORT: "6379"
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-dev-only-secret-change-me}
     depends_on:
       db:
         condition: service_healthy

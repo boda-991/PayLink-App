@@ -51,3 +51,14 @@ jobs:
 
       - name: Build Docker image
         run: docker build -t paylink .
+  deploy:
+    needs: build-test
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: self-hosted
+    env:
+      COMPOSE_PROJECT_NAME: paylink-app
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy with health check and rollback
+        shell: bash
+        run: bash scripts/deploy.sh
