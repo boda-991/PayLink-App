@@ -3,7 +3,7 @@ import hashlib
 import json
 import re
 import uuid
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import ROUND_HALF_UP, Decimal
 
 import psycopg2.errors
 
@@ -122,7 +122,7 @@ class PaymentService:
             return Decimal("2.50")
 
         if "internet" in text:
-            if amount <= Decimal("200"):
+            if amount <= Decimal(200):
                 return Decimal("2.00")
             return Decimal("4.00")
 
@@ -168,7 +168,7 @@ class PaymentService:
                 "This biller service is not active"
             )
 
-        if dto.amount < Decimal("5") or dto.amount > Decimal("10000"):
+        if dto.amount < Decimal(5) or dto.amount > Decimal(10000):
             raise InvalidPaymentError(
                 "Payment amount must be between 5 and 10000"
             )

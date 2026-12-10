@@ -77,5 +77,5 @@ class BalanceDTO(BaseModel):
     """Available and held balances computed from the ledger."""
 
     wallet_id: uuid.UUID
-    available: Decimal = Decimal("0")
-    held: Decimal = Decimal("0")
+    available: Decimal = Decimal(0)
+    held: Decimal = Decimal(0)

@@ -1,6 +1,6 @@
 # tests/test_payment_ledger.py
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
@@ -24,18 +24,18 @@ from app.modules.payments.dtos import (
     PaymentDTO,
     PaymentStatus,
 )
-from app.modules.payments.states import (
-    InvalidPaymentTransitionError,
-    can_transition,
-    ensure_transition,
-    get_payment_state,
-)
 from app.modules.payments.service import (
     InsufficientBalanceError,
     InvalidPaymentError,
     PaymentForbiddenError,
     PaymentNotFoundError,
     PaymentService,
+)
+from app.modules.payments.states import (
+    InvalidPaymentTransitionError,
+    can_transition,
+    ensure_transition,
+    get_payment_state,
 )
 from app.modules.user.dtos import Role, UserDTO, VerificationLevel
 from app.modules.wallet.dtos import WalletDTO
@@ -44,7 +44,6 @@ from app.modules.wallet.service import (
     WalletNotFoundError,
 )
 
-
 CUSTOMER_ID = uuid.uuid4()
 OTHER_CUSTOMER_ID = uuid.uuid4()
 ADMIN_ID = uuid.uuid4()
@@ -52,7 +51,7 @@ WALLET_ID = uuid.uuid4()
 BILLER_ID = uuid.uuid4()
 SERVICE_ID = uuid.uuid4()
 PAYMENT_ID = uuid.uuid4()
-NOW = datetime.now(timezone.utc)
+NOW = datetime.now(UTC)
 
 
 def make_user(user_id=CUSTOMER_ID, role=Role.Customer):
@@ -465,7 +464,7 @@ def test_ledger_entry_accepts_signed_amounts():
         reason="Payment funds held",
     )
 
-    assert hold_out.amount + hold_in.amount == Decimal("0")
+    assert hold_out.amount + hold_in.amount == Decimal(0)
 
 
 def test_ledger_entry_rejects_zero_amount():
@@ -474,7 +473,7 @@ def test_ledger_entry_rejects_zero_amount():
             wallet_id=WALLET_ID,
             entry_type=EntryType.TopUp,
             balance_bucket=BalanceBucket.Available,
-            amount=Decimal("0"),
+            amount=Decimal(0),
             reason="Top-up by card",
         )
 
@@ -482,8 +481,8 @@ def test_ledger_entry_rejects_zero_amount():
 def test_balance_defaults_to_zero():
     balance = BalanceDTO(wallet_id=WALLET_ID)
 
-    assert balance.available == Decimal("0")
-    assert balance.held == Decimal("0")
+    assert balance.available == Decimal(0)
+    assert balance.held == Decimal(0)
 
 
 def test_owner_can_read_balance():

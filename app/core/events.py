@@ -30,7 +30,7 @@ class EventPublisher:
                 {"event_type": event_type, "event_id": event_id},
             )
             return event_id
-        except Exception as exc:
+        except redis.RedisError as exc:
             # The payment is already saved. A Redis problem must not
             # change the payment result returned to the customer.
             logger.error(exc, {"event_type": event_type})
