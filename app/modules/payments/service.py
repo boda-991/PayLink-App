@@ -8,6 +8,7 @@ from decimal import Decimal, ROUND_HALF_UP
 import psycopg2.errors
 
 from app.core.errors import AppError
+from app.core.events import event_publisher
 from app.core.logger import logger
 from app.modules.biller_catalog.service import BillerCatalogService
 from app.modules.payments.dtos import CreatePaymentDTO, PaymentDTO
@@ -250,6 +251,29 @@ class PaymentService:
         else:
             payment = self.repository.mark_unknown(
                 payment.payment_id
+            )
+
+        if payment.status.value == "completed":
+            event_publisher.publish(
+                "PaymentCompleted",
+                {
+                    "payment_id": payment.payment_id,
+                    "customer_id": payment.customer_id,
+                    "amount": payment.amount,
+                    "fee": payment.fee,
+                    "status": payment.status.value,
+                },
+            )
+        elif payment.status.value == "failed":
+            event_publisher.publish(
+                "PaymentFailed",
+                {
+                    "payment_id": payment.payment_id,
+                    "customer_id": payment.customer_id,
+                    "amount": payment.amount,
+                    "fee": payment.fee,
+                    "status": payment.status.value,
+                },
             )
 
         logger.info(
