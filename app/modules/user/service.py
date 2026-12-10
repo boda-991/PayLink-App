@@ -115,7 +115,7 @@ class UserService:
 
             raise EmailAlreadyExistsError(dto.email) from exc
 
-        # TODO: Create the user's wallet in the same transaction.
+        
 
         logger.info(
             "User registered",

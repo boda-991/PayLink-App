@@ -1,4 +1,3 @@
-
 # app/modules/user/repository.py
 
 import uuid
@@ -13,6 +12,7 @@ from app.modules.user.dtos import (
     UserDTO,
     VerificationLevel,
 )
+from app.modules.wallet.repository import WalletRepository
 
 
 class UserRepository:
@@ -22,6 +22,7 @@ class UserRepository:
 
     def __init__(self):
         self.database = Database.get_instance()
+        self.wallet_repository = WalletRepository.get_instance()
 
     @classmethod
     def get_instance(cls):
@@ -61,7 +62,7 @@ class UserRepository:
         dto: RegisterUserDTO,
         password_hash: str,
     ) -> UserDTO:
-        """Insert a new user into the database."""
+        """Insert a new user and empty wallet in one transaction (FR-1)."""
 
         query = """
             INSERT INTO users (
@@ -103,6 +104,10 @@ class UserRepository:
             )
 
             row = cur.fetchone()
+
+            # Same connection = same transaction. If wallet creation
+            # fails, the user insert is rolled back too.
+            self.wallet_repository.create_wallet(conn, row["user_id"])
 
         return self._to_user(row)
 
