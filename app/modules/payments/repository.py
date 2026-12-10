@@ -18,6 +18,7 @@ from app.modules.payments.dtos import (
     PaymentDTO,
     PaymentStatus,
 )
+from app.modules.payments.states import can_transition, ensure_transition
 
 PAYMENT_COLUMNS = (
     "payment_id, payment_reference, customer_id, wallet_id, "
@@ -296,6 +297,11 @@ class PaymentRepository:
                 if available < total:
                     return None, False
 
+                ensure_transition(
+                    PaymentStatus.Initiated,
+                    PaymentStatus.FundsHeld,
+                )
+
                 cur.execute(
                     f"""
                     INSERT INTO payments (
@@ -397,7 +403,10 @@ class PaymentRepository:
             )
             if payment is None:
                 return None
-            if payment.status != PaymentStatus.FundsHeld:
+            if not can_transition(
+                payment.status,
+                PaymentStatus.SentToBiller,
+            ):
                 return payment
 
             return self._update_status(
@@ -420,10 +429,9 @@ class PaymentRepository:
                 return None
             if payment.status == PaymentStatus.Completed:
                 return payment
-            if payment.status not in (
-                PaymentStatus.FundsHeld,
-                PaymentStatus.SentToBiller,
-                PaymentStatus.Unknown,
+            if not can_transition(
+                payment.status,
+                PaymentStatus.Completed,
             ):
                 return payment
 
@@ -462,9 +470,9 @@ class PaymentRepository:
                 return None
             if payment.status == PaymentStatus.Failed:
                 return payment
-            if payment.status not in (
-                PaymentStatus.FundsHeld,
-                PaymentStatus.SentToBiller,
+            if not can_transition(
+                payment.status,
+                PaymentStatus.Failed,
             ):
                 return payment
 
@@ -500,9 +508,9 @@ class PaymentRepository:
             )
             if payment is None:
                 return None
-            if payment.status not in (
-                PaymentStatus.FundsHeld,
-                PaymentStatus.SentToBiller,
+            if not can_transition(
+                payment.status,
+                PaymentStatus.Unknown,
             ):
                 return payment
 

@@ -24,6 +24,12 @@ from app.modules.payments.dtos import (
     PaymentDTO,
     PaymentStatus,
 )
+from app.modules.payments.states import (
+    InvalidPaymentTransitionError,
+    can_transition,
+    ensure_transition,
+    get_payment_state,
+)
 from app.modules.payments.service import (
     InsufficientBalanceError,
     InvalidPaymentError,
@@ -541,3 +547,46 @@ def test_missing_wallet_raises_not_found():
 
     with pytest.raises(WalletNotFoundError):
         service.get_balance(CUSTOMER_ID, make_user())
+
+
+# Payment State pattern tests
+
+
+def test_payment_state_allows_valid_transitions():
+    assert can_transition(
+        PaymentStatus.Initiated,
+        PaymentStatus.FundsHeld,
+    )
+    assert can_transition(
+        PaymentStatus.FundsHeld,
+        PaymentStatus.SentToBiller,
+    )
+    assert can_transition(
+        PaymentStatus.SentToBiller,
+        PaymentStatus.Completed,
+    )
+    assert can_transition(
+        PaymentStatus.Unknown,
+        PaymentStatus.Completed,
+    )
+    assert can_transition(
+        PaymentStatus.Failed,
+        PaymentStatus.Refunded,
+    )
+
+
+def test_payment_state_rejects_invalid_transition():
+    with pytest.raises(InvalidPaymentTransitionError):
+        ensure_transition(
+            PaymentStatus.Completed,
+            PaymentStatus.Failed,
+        )
+
+
+def test_terminal_payment_states_have_no_transitions():
+    for status in (
+        PaymentStatus.Completed,
+        PaymentStatus.Refunded,
+        PaymentStatus.Rejected,
+    ):
+        assert get_payment_state(status).allowed_transitions == frozenset()
