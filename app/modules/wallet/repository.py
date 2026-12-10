@@ -91,8 +91,17 @@ class WalletRepository:
         requester_id: uuid.UUID,
         dto: TopUpDTO,
         reason: str,
+        idempotency_key: str,
+        request_hash: str,
     ) -> WalletTopUpDTO:
-        """Save the top-up and its ledger entry in one transaction."""
+        """Save the top-up and its ledger entry in one transaction.
+
+        The wallet row is locked first. Every money writer for
+        this wallet must take the same lock, so a top-up cannot
+        interleave with a payment hold or release. The repeat
+        check is inside that lock, which also makes two
+        concurrent requests with one idempotency key safe.
+        """
         query = f"""
             INSERT INTO wallet_top_ups (
                 wallet_id,
@@ -100,9 +109,11 @@ class WalletRepository:
                 amount,
                 method,
                 status,
-                completed_at
+                completed_at,
+                idempotency_key,
+                request_hash
             )
-            VALUES (%s, %s, %s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
             RETURNING {TOPUP_COLUMNS}
         """
 
@@ -110,6 +121,41 @@ class WalletRepository:
             with conn.cursor(
                 cursor_factory=psycopg2.extras.RealDictCursor
             ) as cur:
+                cur.execute(
+                    "SET TRANSACTION ISOLATION LEVEL READ COMMITTED"
+                )
+                cur.execute(
+                    """
+                    SELECT wallet_id
+                    FROM wallets
+                    WHERE wallet_id = %s
+                    FOR UPDATE
+                    """,
+                    (wallet_id,),
+                )
+                if cur.fetchone() is None:
+                    raise LookupError("Wallet not found")
+
+                cur.execute(
+                    f"""
+                    SELECT {TOPUP_COLUMNS}, request_hash
+                    FROM wallet_top_ups
+                    WHERE requester_id = %s
+                      AND idempotency_key = %s
+                    """,
+                    (requester_id, idempotency_key),
+                )
+                existing = cur.fetchone()
+                if existing is not None:
+                    if existing["request_hash"] != request_hash:
+                        raise ValueError(
+                            "Idempotency key reused with "
+                            "a different top-up"
+                        )
+                    existing = dict(existing)
+                    existing.pop("request_hash")
+                    return WalletTopUpDTO.model_validate(existing)
+
                 cur.execute(
                     query,
                     (
@@ -119,6 +165,8 @@ class WalletRepository:
                         dto.method.value,
                         TopUpStatus.Completed.value,
                         datetime.now(UTC),
+                        idempotency_key,
+                        request_hash,
                     ),
                 )
                 top_up_row = dict(cur.fetchone())

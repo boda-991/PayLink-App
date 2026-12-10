@@ -1,6 +1,7 @@
 # app/modules/payments/repository.py
 import uuid
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from decimal import Decimal
 
 import psycopg2.extras
@@ -70,6 +71,37 @@ class PaymentRepository:
         if row is None:
             return None
         return PaymentDTO.model_validate(dict(row))
+
+    def _lock_wallet_and_payment(self, conn, payment_id):
+        """Lock in the global order: wallet first, payment second.
+
+        create_and_hold locks the wallet first too. Using one
+        lock order everywhere prevents deadlocks between a new
+        hold and a complete/fail transition on the same wallet.
+        """
+        with conn.cursor(
+            cursor_factory=psycopg2.extras.RealDictCursor
+        ) as cur:
+            cur.execute(
+                "SET TRANSACTION ISOLATION LEVEL READ COMMITTED"
+            )
+            cur.execute(
+                """
+                SELECT wallet_id
+                FROM wallets
+                WHERE wallet_id = (
+                    SELECT wallet_id
+                    FROM payments
+                    WHERE payment_id = %s
+                )
+                FOR UPDATE
+                """,
+                (payment_id,),
+            )
+            if cur.fetchone() is None:
+                return None
+
+        return self._fetch_payment(conn, payment_id, for_update=True)
 
     def _update_status(
         self,
@@ -141,12 +173,18 @@ class PaymentRepository:
         customer_reference: str,
         idempotency_key: str,
         request_hash: str,
-    ) -> PaymentDTO | None:
+    ) -> tuple[PaymentDTO | None, bool]:
         """Create a payment and hold its total in one transaction.
 
-        Returns None when the available balance is not enough.
-        The wallet row lock prevents two payments from spending
-        the same available money at the same time.
+        Returns (payment, True) for a new hold,
+        (existing_payment, False) for an idempotent repeat, and
+        (None, False) when the available balance is not enough.
+
+        Lock order: wallet, then user/service/biller FOR SHARE.
+        The wallet lock prevents two payments from spending the
+        same available money. The FOR SHARE locks stop the user
+        being blocked or the service being disabled/changed
+        between the final check and the hold.
         """
         total = dto.amount + fee
 
@@ -154,6 +192,9 @@ class PaymentRepository:
             with conn.cursor(
                 cursor_factory=psycopg2.extras.RealDictCursor
             ) as cur:
+                cur.execute(
+                    "SET TRANSACTION ISOLATION LEVEL READ COMMITTED"
+                )
                 cur.execute(
                     """
                     SELECT wallet_id
@@ -164,7 +205,83 @@ class PaymentRepository:
                     (wallet_id, customer_id),
                 )
                 if cur.fetchone() is None:
-                    return None
+                    return None, False
+
+                # A concurrent repeat waits on the wallet lock,
+                # then finds the first payment here and returns
+                # it instead of holding the money again.
+                cur.execute(
+                    f"""
+                    SELECT {PAYMENT_COLUMNS}, request_hash
+                    FROM payments
+                    WHERE customer_id = %s
+                      AND idempotency_key = %s
+                    """,
+                    (customer_id, idempotency_key),
+                )
+                existing = cur.fetchone()
+                if existing is not None:
+                    if existing["request_hash"] != request_hash:
+                        raise ValueError(
+                            "Idempotency key reused with "
+                            "a different payment"
+                        )
+                    existing = dict(existing)
+                    existing.pop("request_hash")
+                    return (
+                        PaymentDTO.model_validate(existing),
+                        False,
+                    )
+
+                cur.execute(
+                    """
+                    SELECT is_blocked, blocked_until
+                    FROM users
+                    WHERE user_id = %s
+                    FOR SHARE
+                    """,
+                    (customer_id,),
+                )
+                user = cur.fetchone()
+                if user is None:
+                    raise ValueError("Customer not found")
+                if user["is_blocked"] and (
+                    user["blocked_until"] is None
+                    or user["blocked_until"] > datetime.now(UTC)
+                ):
+                    raise ValueError("Customer account is blocked")
+
+                cur.execute(
+                    """
+                    SELECT
+                        s.is_active AS service_active,
+                        s.min_amount,
+                        s.max_amount,
+                        b.is_active AS biller_active
+                    FROM biller_services s
+                    JOIN billers b ON b.biller_id = s.biller_id
+                    WHERE s.service_id = %s
+                    FOR SHARE OF s, b
+                    """,
+                    (dto.service_id,),
+                )
+                service = cur.fetchone()
+                if service is None:
+                    raise ValueError("Biller service not found")
+                if not service["service_active"] or not service[
+                    "biller_active"
+                ]:
+                    raise ValueError(
+                        "This biller service is not active"
+                    )
+                if dto.amount < service["min_amount"]:
+                    raise ValueError(
+                        "Amount is below the service minimum"
+                    )
+                if dto.amount > service["max_amount"]:
+                    raise ValueError(
+                        "Amount is above the service maximum"
+                    )
 
                 cur.execute(
                     """
@@ -177,7 +294,7 @@ class PaymentRepository:
                 )
                 available = Decimal(cur.fetchone()["available"])
                 if available < total:
-                    return None
+                    return None, False
 
                 cur.execute(
                     f"""
@@ -235,7 +352,7 @@ class PaymentRepository:
                 "Payment funds held",
             )
 
-        return payment
+        return payment, True
 
     def get_payment(self, payment_id: uuid.UUID):
         with self._connection() as conn:
@@ -275,8 +392,8 @@ class PaymentRepository:
 
     def mark_sent_to_biller(self, payment_id: uuid.UUID):
         with self._connection() as conn:
-            payment = self._fetch_payment(
-                conn, payment_id, for_update=True
+            payment = self._lock_wallet_and_payment(
+                conn, payment_id
             )
             if payment is None:
                 return None
@@ -296,8 +413,8 @@ class PaymentRepository:
     ):
         """Charge the held amount and fee exactly once."""
         with self._connection() as conn:
-            payment = self._fetch_payment(
-                conn, payment_id, for_update=True
+            payment = self._lock_wallet_and_payment(
+                conn, payment_id
             )
             if payment is None:
                 return None
@@ -338,8 +455,8 @@ class PaymentRepository:
     def fail_payment(self, payment_id: uuid.UUID):
         """Release the held total back to available exactly once."""
         with self._connection() as conn:
-            payment = self._fetch_payment(
-                conn, payment_id, for_update=True
+            payment = self._lock_wallet_and_payment(
+                conn, payment_id
             )
             if payment is None:
                 return None
@@ -378,8 +495,8 @@ class PaymentRepository:
     def mark_unknown(self, payment_id: uuid.UUID):
         """Keep the money held when the biller does not answer."""
         with self._connection() as conn:
-            payment = self._fetch_payment(
-                conn, payment_id, for_update=True
+            payment = self._lock_wallet_and_payment(
+                conn, payment_id
             )
             if payment is None:
                 return None

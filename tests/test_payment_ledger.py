@@ -86,7 +86,9 @@ class FakePaymentRepository:
     def create_and_hold(self, **kwargs):
         self.created = kwargs
         if self.create_result is None:
-            return None
+            return None, False
+        if self.create_result == "existing":
+            return self.payment, False
 
         dto = kwargs["dto"]
         self.payment = make_payment(
@@ -98,7 +100,7 @@ class FakePaymentRepository:
                 "payment_reference": kwargs["payment_reference"],
             }
         )
-        return self.payment
+        return self.payment, True
 
     def mark_sent_to_biller(self, payment_id):
         self.payment = self.payment.model_copy(
@@ -388,6 +390,18 @@ def test_payment_fee_rules(
     )
 
     assert fee == Decimal(expected_fee)
+
+
+def test_payment_repeat_returns_original_without_biller_call():
+    repository = FakePaymentRepository(create_result="existing")
+    service = make_payment_service(repository)
+
+    payment = service.create_payment(
+        make_user(), payment_dto(), "same-key"
+    )
+
+    assert payment.status == PaymentStatus.FundsHeld
+    assert repository.payment.status == PaymentStatus.FundsHeld
 
 
 # Ledger tests

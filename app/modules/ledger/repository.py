@@ -98,6 +98,12 @@ class LedgerRepository:
         with self._connection() as conn, conn.cursor(
             cursor_factory=psycopg2.extras.RealDictCursor
         ) as cur:
+            # One snapshot for the whole read: no dirty read and
+            # no unrepeatable read inside this transaction.
+            cur.execute(
+                "SET TRANSACTION ISOLATION LEVEL "
+                "REPEATABLE READ READ ONLY"
+            )
             cur.execute(query, (wallet_id,))
             rows = cur.fetchall()
 
@@ -128,6 +134,10 @@ class LedgerRepository:
         with self._connection() as conn, conn.cursor(
             cursor_factory=psycopg2.extras.RealDictCursor
         ) as cur:
+            cur.execute(
+                "SET TRANSACTION ISOLATION LEVEL "
+                "REPEATABLE READ READ ONLY"
+            )
             cur.execute(query, (wallet_id, limit, offset))
             rows = cur.fetchall()
 

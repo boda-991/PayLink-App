@@ -208,7 +208,7 @@ class PaymentService:
         ).hexdigest()
 
         try:
-            payment = self.repository.create_and_hold(
+            payment, created = self.repository.create_and_hold(
                 customer_id=current_user.user_id,
                 wallet_id=wallet.wallet_id,
                 dto=dto,
@@ -220,9 +220,18 @@ class PaymentService:
             )
         except psycopg2.errors.UniqueViolation:
             raise PaymentConflictError() from None
+        except ValueError as exc:
+            if "Idempotency key reused" in str(exc):
+                raise PaymentConflictError() from None
+            raise InvalidPaymentError(str(exc)) from None
 
         if payment is None:
             raise InsufficientBalanceError()
+
+        if not created:
+            # Idempotent repeat: return the original payment.
+            # Do not call the biller or move money again.
+            return payment
 
         payment = self.repository.mark_sent_to_biller(
             payment.payment_id

@@ -29,12 +29,16 @@ class WalletController:
         user_id: uuid.UUID,
         dto: TopUpRequest,
         current_user: UserDTO = Depends(get_current_user),
-        idempotency_key: str = Header(..., alias="Idempotency-Key"),
+        idempotency_key: str = Header(
+            ..., alias="Idempotency-Key", min_length=1, max_length=128
+        ),
     ) -> WalletTopUpDTO:
         """POST /wallets/{user_id}/topup — owner only (FR-4).
 
-        Idempotency-Key is required and handled by
-        IdempotencyMiddleware, so sending the same request twice
-        does not top up twice.
+        Idempotency-Key is required. The database check inside
+        the wallet lock makes a concurrent repeat return the
+        original top-up instead of topping up twice.
         """
-        return self.service.top_up(user_id, dto, current_user)
+        return self.service.top_up(
+            user_id, dto, current_user, idempotency_key
+        )

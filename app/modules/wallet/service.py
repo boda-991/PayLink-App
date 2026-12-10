@@ -1,4 +1,6 @@
 # app/modules/wallet/service.py
+import hashlib
+import json
 import uuid
 
 from app.core.errors import AppError
@@ -23,6 +25,16 @@ class WalletAccessDeniedError(AppError):
         super().__init__(
             "You do not have permission to access this wallet",
             status_code=403,
+        )
+
+
+class WalletConflictError(AppError):
+    """Raised when an idempotency key is reused differently."""
+
+    def __init__(self):
+        super().__init__(
+            "This top-up request already exists",
+            status_code=409,
         )
 
 
@@ -52,6 +64,7 @@ class WalletService:
         user_id: uuid.UUID,
         dto: TopUpDTO,
         current_user: UserDTO,
+        idempotency_key: str,
     ) -> WalletTopUpDTO:
         """Top up the current user's own wallet (FR-4)."""
         if current_user.user_id != user_id:
@@ -64,12 +77,28 @@ class WalletService:
         else:
             reason = "Top-up by card"
 
-        top_up = self.repository.top_up(
-            wallet_id=wallet.wallet_id,
-            requester_id=current_user.user_id,
-            dto=dto,
-            reason=reason,
-        )
+        request_hash = hashlib.sha256(
+            json.dumps(
+                {
+                    "wallet_id": str(wallet.wallet_id),
+                    "amount": str(dto.amount),
+                    "method": dto.method.value,
+                },
+                sort_keys=True,
+            ).encode()
+        ).hexdigest()
+
+        try:
+            top_up = self.repository.top_up(
+                wallet_id=wallet.wallet_id,
+                requester_id=current_user.user_id,
+                dto=dto,
+                reason=reason,
+                idempotency_key=idempotency_key,
+                request_hash=request_hash,
+            )
+        except ValueError:
+            raise WalletConflictError() from None
 
         logger.info(
             "Wallet topped up",
