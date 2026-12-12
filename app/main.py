@@ -1,4 +1,4 @@
-# main.py
+
 from fastapi import FastAPI
 
 from app.core.correlation_id import CorrelationIdMiddleware
@@ -19,7 +19,7 @@ class Application:
             telemetry={"logs": False}
         )
 
-        @self.app.get("/health")
+        @self.app.get("/health", tags=["Health"])
         def health_check():
             return {"status": "ok"}
 
@@ -29,7 +29,7 @@ class Application:
         # idempotency guards payment writes (BR-14) once that module lands.
         self.app.add_middleware(
             IdempotencyMiddleware,
-            protected_prefixes=("/payments",)
+            protected_prefixes=("/payments", "/wallets")
         )
         self.app.add_middleware(CorrelationIdMiddleware)
 

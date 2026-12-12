@@ -1,7 +1,11 @@
 # app/router.py
 from fastapi import APIRouter
 
+from app.modules.biller_catalog.router import BillerCatalogRouter
+from app.modules.ledger.router import LedgerRouter
+from app.modules.payments.router import PaymentRouter
 from app.modules.user.router import UserRouter
+from app.modules.wallet.router import WalletRouter
 
 
 class AppRouter:
@@ -27,9 +31,14 @@ class AppRouter:
 
     def _register_routers(self):
         self.router.include_router(UserRouter.get_instance().get_router())
-        # Add each new module here, e.g.:
-        # self.router.include_router(WalletRouter.get_instance().get_router())
-        # self.router.include_router(PaymentRouter.get_instance().get_router())
+        self.router.include_router(WalletRouter.get_instance().get_router())
+        self.router.include_router(LedgerRouter.get_instance().get_router())
+        self.router.include_router(
+            BillerCatalogRouter.get_instance().get_router()
+        )
+        self.router.include_router(
+            PaymentRouter.get_instance().get_router()
+        )
 
     def get_router(self):
         return self.router
