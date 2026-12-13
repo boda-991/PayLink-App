@@ -11,6 +11,8 @@ from app.core.errors import AppError
 from app.core.events import event_publisher
 from app.core.logger import logger
 from app.modules.biller_catalog.service import BillerCatalogService
+from app.modules.biller_integration.base import BillerError, PaymentOutcome
+from app.modules.biller_integration.factory import BillerAdapterFactory
 from app.modules.payments.dtos import CreatePaymentDTO, PaymentDTO
 from app.modules.payments.repository import PaymentRepository
 from app.modules.user.dtos import Role, UserDTO
@@ -61,10 +63,12 @@ class PaymentService:
         repository: PaymentRepository,
         catalog_service: BillerCatalogService,
         wallet_repository: WalletRepository,
+        adapter_factory: BillerAdapterFactory | None = None,
     ):
         self.repository = repository
         self.catalog_service = catalog_service
         self.wallet_repository = wallet_repository
+        self.adapter_factory = adapter_factory or BillerAdapterFactory()
 
     @classmethod
     def get_instance(cls):
@@ -135,23 +139,6 @@ class PaymentService:
 
         return Decimal("2.50")
 
-    def _simulate_biller(self, payment: PaymentDTO) -> str:
-        """Temporary biller simulation for local testing.
-
-        A meter number ending in 0000 fails, one ending in 9999
-        gives no answer, and every other value succeeds. This
-        will be replaced by the real biller integrations.
-        """
-        values = list(payment.input_values.values())
-        reference = values[0] if values else ""
-
-        if reference.endswith("0000"):
-            return "failed"
-        if reference.endswith("9999"):
-            return "unknown"
-        return "completed"
-    
-
     def _publish(self, event_name: str, payment: PaymentDTO) -> None:
         event_publisher.publish(
             event_name,
@@ -163,10 +150,6 @@ class PaymentService:
                 "status": payment.status.value,
             },
         )
-
-    
-
-    
 
     def create_payment(
         self,
@@ -184,6 +167,11 @@ class PaymentService:
             raise InvalidPaymentError(
                 "This biller service is not active"
             )
+
+        try:
+            adapter = self.adapter_factory.get_adapter(biller.name)
+        except BillerError as exc:
+            raise InvalidPaymentError(str(exc)) from None
 
         if dto.amount < Decimal(5) or dto.amount > Decimal(10000):
             raise InvalidPaymentError(
@@ -254,15 +242,21 @@ class PaymentService:
         payment = self.repository.mark_sent_to_biller(
             payment.payment_id
         )
-        result = self._simulate_biller(payment)
+        account = next(iter(dto.input_values.values()), "")
+        result = adapter.pay(
+            account,
+            dto.amount,
+            payment.payment_reference,
+        )
 
-        if result == "completed":
+        if result.outcome == PaymentOutcome.PAID:
             payment = self.repository.complete_payment(
                 payment.payment_id,
-                biller_reference="SIM-" + payment.payment_reference,
+                biller_reference=result.reference
+                or payment.payment_reference,
             )
             self._publish("PaymentCompleted", payment)
-        elif result == "failed":
+        elif result.outcome == PaymentOutcome.REFUSED:
             payment = self.repository.fail_payment(
                 payment.payment_id
             )
@@ -271,6 +265,8 @@ class PaymentService:
                 payment.payment_id
             )
             self._publish("PaymentRefunded", payment)
+        elif result.outcome == PaymentOutcome.ACCEPTED:
+            pass
         else:
             payment = self.repository.mark_unknown(
                 payment.payment_id
@@ -284,8 +280,6 @@ class PaymentService:
             },
         )
         return payment
-
-        
 
     def get_payment(
         self,
