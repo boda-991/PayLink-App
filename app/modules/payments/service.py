@@ -150,6 +150,23 @@ class PaymentService:
         if reference.endswith("9999"):
             return "unknown"
         return "completed"
+    
+
+    def _publish(self, event_name: str, payment: PaymentDTO) -> None:
+        event_publisher.publish(
+            event_name,
+            {
+                "payment_id": payment.payment_id,
+                "customer_id": payment.customer_id,
+                "amount": payment.amount,
+                "fee": payment.fee,
+                "status": payment.status.value,
+            },
+        )
+
+    
+
+    
 
     def create_payment(
         self,
@@ -244,36 +261,19 @@ class PaymentService:
                 payment.payment_id,
                 biller_reference="SIM-" + payment.payment_reference,
             )
+            self._publish("PaymentCompleted", payment)
         elif result == "failed":
             payment = self.repository.fail_payment(
                 payment.payment_id
             )
+            self._publish("PaymentFailed", payment)
+            payment = self.repository.refund_payment(
+                payment.payment_id
+            )
+            self._publish("PaymentRefunded", payment)
         else:
             payment = self.repository.mark_unknown(
                 payment.payment_id
-            )
-
-        if payment.status.value == "completed":
-            event_publisher.publish(
-                "PaymentCompleted",
-                {
-                    "payment_id": payment.payment_id,
-                    "customer_id": payment.customer_id,
-                    "amount": payment.amount,
-                    "fee": payment.fee,
-                    "status": payment.status.value,
-                },
-            )
-        elif payment.status.value == "failed":
-            event_publisher.publish(
-                "PaymentFailed",
-                {
-                    "payment_id": payment.payment_id,
-                    "customer_id": payment.customer_id,
-                    "amount": payment.amount,
-                    "fee": payment.fee,
-                    "status": payment.status.value,
-                },
             )
 
         logger.info(
@@ -284,6 +284,8 @@ class PaymentService:
             },
         )
         return payment
+
+        
 
     def get_payment(
         self,
