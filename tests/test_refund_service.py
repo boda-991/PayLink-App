@@ -4,6 +4,10 @@ from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from app.modules.biller_integration.base import (
+    PaymentOutcome,
+    PaymentResult,
+)
 from app.modules.payments.dtos import (
     CreatePaymentDTO,
     PaymentDTO,
@@ -16,6 +20,32 @@ PAYMENT_ID = uuid.uuid4()
 CUSTOMER_ID = uuid.uuid4()
 WALLET_ID = uuid.uuid4()
 SERVICE_ID = uuid.uuid4()
+
+OUTCOMES = {
+    "completed": PaymentOutcome.PAID,
+    "failed": PaymentOutcome.REFUSED,
+    "unknown": PaymentOutcome.TIMEOUT,
+}
+
+
+class FakeBillerAdapter:
+    def __init__(self, factory):
+        self.factory = factory
+
+    def pay(self, account, amount, reference):
+        return PaymentResult(
+            outcome=self.factory.outcome,
+            reference=reference,
+            reason="fake",
+        )
+
+
+class FakeAdapterFactory:
+    def __init__(self):
+        self.outcome = PaymentOutcome.PAID
+
+    def get_adapter(self, biller_name):
+        return FakeBillerAdapter(self)
 
 
 def make_user():
@@ -76,7 +106,13 @@ def make_service():
         wallet_id=WALLET_ID
     )
 
-    return PaymentService(repository, catalog, wallets), repository
+    service = PaymentService(
+        repository,
+        catalog,
+        wallets,
+        adapter_factory=FakeAdapterFactory(),
+    )
+    return service, repository
 
 
 def make_failing_service():
@@ -92,14 +128,8 @@ def make_failing_service():
 
 def pay(service, biller_result):
     dto = CreatePaymentDTO(service_id=SERVICE_ID, amount=Decimal("200.00"))
-    with (
-        patch.object(
-            PaymentService,
-            "_simulate_biller",
-            return_value=biller_result,
-        ),
-        patch("app.modules.payments.service.event_publisher") as events,
-    ):
+    service.adapter_factory.outcome = OUTCOMES[biller_result]
+    with patch("app.modules.payments.service.event_publisher") as events:
         result = service.create_payment(make_user(), dto, "key-1")
     published = [call.args[0] for call in events.publish.call_args_list]
     return result, published
