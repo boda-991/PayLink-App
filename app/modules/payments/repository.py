@@ -166,9 +166,6 @@ class PaymentRepository:
             ),
         )
 
-
-    
-
     def create_and_hold(
         self,
         customer_id: uuid.UUID,
@@ -369,6 +366,23 @@ class PaymentRepository:
         with self._connection() as conn:
             return self._fetch_payment(conn, payment_id)
 
+    def get_payment_by_reference(self, payment_reference: str):
+        query = f"""
+            SELECT {PAYMENT_COLUMNS}
+            FROM payments
+            WHERE payment_reference = %s
+        """
+
+        with self._connection() as conn, conn.cursor(
+            cursor_factory=psycopg2.extras.RealDictCursor
+        ) as cur:
+            cur.execute(query, (payment_reference,))
+            row = cur.fetchone()
+
+        if row is None:
+            return None
+        return PaymentDTO.model_validate(dict(row))
+
     def list_payments(
         self,
         customer_id: uuid.UUID | None = None,
@@ -487,7 +501,6 @@ class PaymentRepository:
                 PaymentStatus.Failed,
             )
 
-
     def refund_payment(self, payment_id: uuid.UUID):
         """Release what is still held for a Failed payment, once.
 
@@ -549,9 +562,6 @@ class PaymentRepository:
                 payment_id,
                 PaymentStatus.Refunded,
             )
-
-
-        
 
     def mark_unknown(self, payment_id: uuid.UUID):
         """Keep the money held when the biller does not answer."""

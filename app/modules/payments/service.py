@@ -13,7 +13,11 @@ from app.core.logger import logger
 from app.modules.biller_catalog.service import BillerCatalogService
 from app.modules.biller_integration.base import BillerError, PaymentOutcome
 from app.modules.biller_integration.factory import BillerAdapterFactory
-from app.modules.payments.dtos import CreatePaymentDTO, PaymentDTO
+from app.modules.payments.dtos import (
+    CreatePaymentDTO,
+    PaymentDTO,
+    PaymentStatus,
+)
 from app.modules.payments.repository import PaymentRepository
 from app.modules.user.dtos import Role, UserDTO
 from app.modules.wallet.repository import WalletRepository
@@ -274,6 +278,45 @@ class PaymentService:
 
         logger.info(
             "Payment processed",
+            {
+                "paymentId": str(payment.payment_id),
+                "status": payment.status.value,
+            },
+        )
+        return payment
+
+    def settle_biller_callback(
+        self,
+        payment_reference: str,
+        outcome: PaymentOutcome,
+        reason: str | None = None,
+    ) -> PaymentDTO | None:
+        payment = self.repository.get_payment_by_reference(
+            payment_reference
+        )
+        if payment is None:
+            return None
+        if payment.status != PaymentStatus.SentToBiller:
+            return payment
+
+        if outcome == PaymentOutcome.PAID:
+            payment = self.repository.complete_payment(
+                payment.payment_id,
+                biller_reference=payment.payment_reference,
+            )
+            self._publish("PaymentCompleted", payment)
+        elif outcome == PaymentOutcome.REFUSED:
+            payment = self.repository.fail_payment(
+                payment.payment_id
+            )
+            self._publish("PaymentFailed", payment)
+            payment = self.repository.refund_payment(
+                payment.payment_id
+            )
+            self._publish("PaymentRefunded", payment)
+
+        logger.info(
+            "Payment callback settled",
             {
                 "paymentId": str(payment.payment_id),
                 "status": payment.status.value,

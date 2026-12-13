@@ -2,6 +2,7 @@
 from fastapi import APIRouter
 
 from app.modules.biller_catalog.router import BillerCatalogRouter
+from app.modules.biller_integration.router import BillerIntegrationRouter
 from app.modules.ledger.router import LedgerRouter
 from app.modules.payments.router import PaymentRouter
 from app.modules.user.router import UserRouter
@@ -38,6 +39,9 @@ class AppRouter:
         )
         self.router.include_router(
             PaymentRouter.get_instance().get_router()
+        )
+        self.router.include_router(
+            BillerIntegrationRouter.get_instance().get_router()
         )
 
     def get_router(self):
