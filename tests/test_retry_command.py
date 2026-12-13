@@ -2,13 +2,13 @@ import uuid
 from unittest.mock import Mock
 
 import pytest
+from app.modules.payments.retries import CheckPaymentStatusCommand
 
 from app.modules.biller_integration.base import (
     BillerError,
     PaymentOutcome,
     PaymentResult,
 )
-from app.modules.payments.retries import CheckPaymentStatusCommand
 
 PAYMENT_ID = uuid.uuid4()
 REFERENCE = "PAY-TEST123"
@@ -17,9 +17,9 @@ REFERENCE = "PAY-TEST123"
 def make_command(adapter_result=None, adapter_error=None):
     adapter = Mock()
     if adapter_error is not None:
-        adapter.transaction_status.side_effect = adapter_error
+        adapter.payment_status.side_effect = adapter_error
     else:
-        adapter.transaction_status.return_value = adapter_result
+        adapter.payment_status.return_value = adapter_result
     repository = Mock()
     published = []
     command = CheckPaymentStatusCommand(
@@ -42,7 +42,7 @@ def test_paid_answer_completes_the_payment():
 
     resolved = command.execute()
 
-    adapter.transaction_status.assert_called_once_with(REFERENCE)
+    adapter.payment_status.assert_called_once_with(REFERENCE)
     repository.complete_payment.assert_called_once_with(
         PAYMENT_ID, biller_reference="B-1"
     )
