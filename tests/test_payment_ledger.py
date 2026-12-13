@@ -11,6 +11,11 @@ from app.modules.biller_catalog.dtos import (
     BillerServiceDTO,
     InputFieldDTO,
 )
+from app.modules.biller_integration.base import (
+    InquiryResult,
+    PaymentOutcome,
+    PaymentResult,
+)
 from app.modules.ledger.dtos import (
     BalanceBucket,
     BalanceDTO,
@@ -134,7 +139,6 @@ class FakePaymentRepository:
             update={"status": PaymentStatus.Refunded}
         )
         return self.payment
-    
 
     def mark_unknown(self, payment_id):
         self.payment = self.payment.model_copy(
@@ -185,8 +189,6 @@ class FakeCatalogService:
             services=[],
         )
 
-    
-
 
 class FakeWalletRepository:
     def __init__(self, wallet=None):
@@ -202,11 +204,41 @@ class FakeWalletRepository:
         )
 
 
-def make_payment_service(repository=None, catalog=None, wallet_repository=None):
+class FakeBillerAdapter:
+    def __init__(self, outcome):
+        self.outcome = outcome
+
+    def inquiry(self, account):
+        return InquiryResult(amount_due=Decimal("200.00"))
+
+    def pay(self, account, amount, reference):
+        if self.outcome == PaymentOutcome.PAID:
+            return PaymentResult(
+                outcome=self.outcome,
+                reference="FAKE-" + reference,
+            )
+        return PaymentResult(outcome=self.outcome, reason="fake")
+
+
+class FakeAdapterFactory:
+    def __init__(self, outcome=PaymentOutcome.PAID):
+        self.outcome = outcome
+
+    def get_adapter(self, biller_name):
+        return FakeBillerAdapter(self.outcome)
+
+
+def make_payment_service(
+    repository=None,
+    catalog=None,
+    wallet_repository=None,
+    outcome=PaymentOutcome.PAID,
+):
     return PaymentService(
         repository or FakePaymentRepository(),
         catalog or FakeCatalogService(),
         wallet_repository or FakeWalletRepository(),
+        adapter_factory=FakeAdapterFactory(outcome),
     )
 
 
@@ -235,12 +267,12 @@ def test_payment_completed():
     assert payment.amount == Decimal("200.00")
     assert payment.fee == Decimal("2.50")
     assert payment.total_amount == Decimal("202.50")
-    assert payment.biller_reference.startswith("SIM-PAY-")
+    assert payment.biller_reference.startswith("FAKE-PAY-")
     assert repository.created["idempotency_key"] == "payment-completed-1"
 
 
 def test_payment_failed():
-    service = make_payment_service()
+    service = make_payment_service(outcome=PaymentOutcome.REFUSED)
 
     payment = service.create_payment(
         make_user(),
@@ -253,7 +285,7 @@ def test_payment_failed():
 
 
 def test_payment_unknown():
-    service = make_payment_service()
+    service = make_payment_service(outcome=PaymentOutcome.TIMEOUT)
 
     payment = service.create_payment(
         make_user(),
