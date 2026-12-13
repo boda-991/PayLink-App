@@ -148,6 +148,7 @@ class PaymentRepository:
         bucket,
         amount,
         reason,
+        refund_id=None,
     ):
         if amount == 0:
             return
@@ -160,9 +161,13 @@ class PaymentRepository:
                 balance_bucket=bucket,
                 amount=amount,
                 payment_id=payment.payment_id,
+                refund_id=refund_id,
                 reason=reason,
             ),
         )
+
+
+    
 
     def create_and_hold(
         self,
@@ -461,7 +466,7 @@ class PaymentRepository:
             )
 
     def fail_payment(self, payment_id: uuid.UUID):
-        """Release the held total back to available exactly once."""
+        """Mark the payment Failed. The hold stays until refund_payment."""
         with self._connection() as conn:
             payment = self._lock_wallet_and_payment(
                 conn, payment_id
@@ -476,29 +481,77 @@ class PaymentRepository:
             ):
                 return payment
 
-            total = payment.amount + payment.fee
-            self._add_entry(
-                conn,
-                payment,
-                EntryType.Release,
-                BalanceBucket.Held,
-                -total,
-                "Payment failed; hold released",
-            )
-            self._add_entry(
-                conn,
-                payment,
-                EntryType.Release,
-                BalanceBucket.Available,
-                total,
-                "Payment failed; hold released",
-            )
-
             return self._update_status(
                 conn,
                 payment_id,
                 PaymentStatus.Failed,
             )
+
+
+    def refund_payment(self, payment_id: uuid.UUID):
+        """Release what is still held for a Failed payment, once.
+
+        Only the amount still held for this payment moves back to
+        available. A second call finds the payment already Refunded
+        and does nothing, so money can never return twice.
+        """
+        with self._connection() as conn:
+            payment = self._lock_wallet_and_payment(
+                conn, payment_id
+            )
+            if payment is None:
+                return None
+            if payment.status == PaymentStatus.Refunded:
+                return payment
+            if not can_transition(
+                payment.status,
+                PaymentStatus.Refunded,
+            ):
+                return payment
+
+            with conn.cursor(
+                cursor_factory=psycopg2.extras.RealDictCursor
+            ) as cur:
+                cur.execute(
+                    """
+                    SELECT COALESCE(SUM(amount), 0) AS held
+                    FROM ledger_entries
+                    WHERE payment_id = %s
+                      AND balance_bucket = 'held'
+                    """,
+                    (payment_id,),
+                )
+                held = Decimal(cur.fetchone()["held"])
+
+            if held > 0:
+                refund_id = uuid.uuid4()
+                self._add_entry(
+                    conn,
+                    payment,
+                    EntryType.Refund,
+                    BalanceBucket.Held,
+                    -held,
+                    "Failed payment refunded",
+                    refund_id=refund_id,
+                )
+                self._add_entry(
+                    conn,
+                    payment,
+                    EntryType.Refund,
+                    BalanceBucket.Available,
+                    held,
+                    "Failed payment refunded",
+                    refund_id=refund_id,
+                )
+
+            return self._update_status(
+                conn,
+                payment_id,
+                PaymentStatus.Refunded,
+            )
+
+
+        
 
     def mark_unknown(self, payment_id: uuid.UUID):
         """Keep the money held when the biller does not answer."""

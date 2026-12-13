@@ -82,6 +82,7 @@ class UnknownState(PaymentState):
     allowed_transitions = frozenset(
         {
             PaymentStatus.Completed,
+            PaymentStatus.Failed,
         }
     )
 
