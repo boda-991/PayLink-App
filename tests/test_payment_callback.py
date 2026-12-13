@@ -1,7 +1,7 @@
+import uuid
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
-import uuid
 
 from app.modules.biller_integration.base import PaymentOutcome
 from app.modules.payments.dtos import PaymentStatus
@@ -81,7 +81,7 @@ def test_duplicate_callback_is_ignored(_publisher):
 
 @patch("app.modules.payments.service.event_publisher")
 def test_unknown_reference_returns_none(_publisher):
-    service, repository = make_service(None)
+    service, _repository = make_service(None)
 
     result = service.settle_biller_callback(
         "PAY-UNKNOWN", PaymentOutcome.PAID
