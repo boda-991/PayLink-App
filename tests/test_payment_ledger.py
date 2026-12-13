@@ -129,6 +129,13 @@ class FakePaymentRepository:
         )
         return self.payment
 
+    def refund_payment(self, payment_id):
+        self.payment = self.payment.model_copy(
+            update={"status": PaymentStatus.Refunded}
+        )
+        return self.payment
+    
+
     def mark_unknown(self, payment_id):
         self.payment = self.payment.model_copy(
             update={"status": PaymentStatus.Unknown}
@@ -177,6 +184,8 @@ class FakeCatalogService:
             is_active=self.biller_active,
             services=[],
         )
+
+    
 
 
 class FakeWalletRepository:
@@ -239,7 +248,7 @@ def test_payment_failed():
         "payment-failed-1",
     )
 
-    assert payment.status == PaymentStatus.Failed
+    assert payment.status == PaymentStatus.Refunded
     assert payment.biller_reference is None
 
 
