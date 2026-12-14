@@ -50,3 +50,13 @@ def test_custom_urls_are_used():
     topupnet = factory.get_adapter("TopUpNet")
     assert topupnet.base_url == "http://topupnet:9003"
     assert topupnet.callback_url == "http://app:8000/billers/topupnet/callback"
+def test_factory_reads_urls_from_environment(monkeypatch):
+    monkeypatch.setenv("ELECTROCO_URL", "http://mock-electroco:8001")
+    monkeypatch.setenv("AQUACO_URL", "http://mock-aquaco:8002")
+    monkeypatch.setenv("TOPUPNET_URL", "http://mock-topupnet:8003")
+
+    factory = BillerAdapterFactory()
+
+    assert factory._electroco_url == "http://mock-electroco:8001"
+    assert factory._aquaco_url == "http://mock-aquaco:8002"
+    assert factory._topupnet_url == "http://mock-topupnet:8003"
