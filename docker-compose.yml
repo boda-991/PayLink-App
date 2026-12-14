@@ -29,6 +29,33 @@ services:
       timeout: 3s
       retries: 10
 
+  mock-electroco:
+    build: .
+    image: paylink-app:latest
+    container_name: paylink_mock_electroco
+    restart: unless-stopped
+    command: ["uvicorn", "mock_billers.electroco:app", "--host", "0.0.0.0", "--port", "8001"]
+    ports:
+      - "8001:8001"
+
+  mock-aquaco:
+    build: .
+    image: paylink-app:latest
+    container_name: paylink_mock_aquaco
+    restart: unless-stopped
+    command: ["uvicorn", "mock_billers.aquaco:app", "--host", "0.0.0.0", "--port", "8002"]
+    ports:
+      - "8002:8002"
+
+  mock-topupnet:
+    build: .
+    image: paylink-app:latest
+    container_name: paylink_mock_topupnet
+    restart: unless-stopped
+    command: ["uvicorn", "mock_billers.topupnet:app", "--host", "0.0.0.0", "--port", "8003"]
+    ports:
+      - "8003:8003"
+
   app:
     build: .
     image: paylink-app:latest
@@ -39,11 +66,21 @@ services:
       REDIS_HOST: redis
       REDIS_PORT: "6379"
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:-dev-only-secret-change-me}
+      ELECTROCO_URL: http://mock-electroco:8001
+      AQUACO_URL: http://mock-aquaco:8002
+      TOPUPNET_URL: http://mock-topupnet:8003
+      TOPUPNET_CALLBACK_URL: http://app:8000/billers/topupnet/callback
     depends_on:
       db:
         condition: service_healthy
       redis:
         condition: service_healthy
+      mock-electroco:
+        condition: service_started
+      mock-aquaco:
+        condition: service_started
+      mock-topupnet:
+        condition: service_started
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
       interval: 10s
