@@ -13,6 +13,8 @@ BILLS = {"123456": Decimal("350.00")}
 
 STATE = {"mode": "normal", "delay_seconds": 12.0}
 
+TRANSACTIONS: dict[str, str] = {}
+
 SIGNING_SECRET = os.environ.get(
     "ELECTROCO_SIGNING_SECRET", "dev-electroco-secret"
 )
@@ -75,9 +77,11 @@ def inquiry(meter_number: str):
 
 @app.post("/payments")
 async def pay(req: PayRequest):
+    result = "refused" if STATE["mode"] == "refuse" else "paid"
+    TRANSACTIONS[req.reference] = result
     if STATE["mode"] == "slow":
         await asyncio.sleep(STATE["delay_seconds"])
-    if STATE["mode"] == "refuse":
+    if result == "refused":
         return {
             "status": "refused",
             "reference": req.reference,
@@ -118,12 +122,33 @@ async def pay_v2(
         raise HTTPException(
             status_code=422, detail="invalid v2 payment"
         ) from None
+    result = "REFUSED" if STATE["mode"] == "refuse" else "PAID"
+    TRANSACTIONS[req.txnRef] = result.lower()
     if STATE["mode"] == "slow":
         await asyncio.sleep(STATE["delay_seconds"])
-    if STATE["mode"] == "refuse":
+    if result == "REFUSED":
         return {
             "result": "REFUSED",
             "txnRef": req.txnRef,
             "reasonCode": "REFUSED",
         }
     return {"result": "PAID", "txnRef": req.txnRef}
+
+
+@app.get("/v2/payments/{txn_ref}")
+def payment_status_v2(
+    txn_ref: str,
+    x_electroco_signature: str | None = Header(default=None),
+):
+    verify_signature(
+        "GET",
+        f"/v2/payments/{txn_ref}",
+        b"",
+        x_electroco_signature,
+    )
+    result = TRANSACTIONS.get(txn_ref)
+    if result is None:
+        raise HTTPException(
+            status_code=404, detail="transaction not found"
+        )
+    return {"result": result.upper(), "txnRef": txn_ref}

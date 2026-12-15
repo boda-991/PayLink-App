@@ -124,3 +124,39 @@ class AquaCoAdapter(BillerAdapter):
             reference=txn_ref,
             reason=f"{code}: {message}" if message else code,
         )
+
+    def transaction_status(self, reference: str) -> PaymentResult:
+        try:
+            root = self._post_xml(
+                "/soap/payment-status",
+                "PaymentStatusRequest",
+                {"TxnRef": reference},
+            )
+        except BillerError as exc:
+            return PaymentResult(
+                outcome=PaymentOutcome.TIMEOUT,
+                reference=reference,
+                reason=str(exc),
+            )
+
+        code = root.findtext("ResultCode")
+        message = (root.findtext("ResultMessage") or "").strip()
+
+        if code == "0":
+            return PaymentResult(
+                outcome=PaymentOutcome.PAID,
+                reference=reference,
+            )
+
+        if code == "E404":
+            return PaymentResult(
+                outcome=PaymentOutcome.TIMEOUT,
+                reference=reference,
+                reason="AquaCo has no record of this transaction",
+            )
+
+        return PaymentResult(
+            outcome=PaymentOutcome.REFUSED,
+            reference=reference,
+            reason=f"{code}: {message}" if message else code,
+        )

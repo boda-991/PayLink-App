@@ -160,3 +160,63 @@ class ElectroCoAdapter(BillerAdapter):
             reference=reference,
             reason=f"Unknown ElectroCo result: {result}",
         )
+
+    def transaction_status(self, reference: str) -> PaymentResult:
+        path = f"/v2/payments/{reference}"
+        try:
+            response = self._client.get(
+                path,
+                headers={
+                    "X-ElectroCo-Signature": self._signature(
+                        "GET", path, b""
+                    )
+                },
+            )
+        except (httpx.ConnectError, httpx.TimeoutException):
+            return PaymentResult(
+                outcome=PaymentOutcome.TIMEOUT,
+                reference=reference,
+                reason="Could not reach ElectroCo",
+            )
+
+        if response.status_code == 404:
+            return PaymentResult(
+                outcome=PaymentOutcome.TIMEOUT,
+                reference=reference,
+                reason="ElectroCo has no record of this transaction",
+            )
+
+        if response.status_code != 200:
+            return PaymentResult(
+                outcome=PaymentOutcome.TIMEOUT,
+                reference=reference,
+                reason=f"ElectroCo error: HTTP {response.status_code}",
+            )
+
+        try:
+            result = response.json()["result"]
+        except (KeyError, ValueError):
+            return PaymentResult(
+                outcome=PaymentOutcome.TIMEOUT,
+                reference=reference,
+                reason="ElectroCo returned an invalid response",
+            )
+
+        if result == "PAID":
+            return PaymentResult(
+                outcome=PaymentOutcome.PAID,
+                reference=reference,
+            )
+
+        if result == "REFUSED":
+            return PaymentResult(
+                outcome=PaymentOutcome.REFUSED,
+                reference=reference,
+                reason="REFUSED",
+            )
+
+        return PaymentResult(
+            outcome=PaymentOutcome.TIMEOUT,
+            reference=reference,
+            reason=f"Unknown ElectroCo result: {result}",
+        )

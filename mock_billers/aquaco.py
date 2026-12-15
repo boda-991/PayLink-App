@@ -13,10 +13,13 @@ BILLS = {"ACC-1001": Decimal("120.00")}
 
 STATE = {"mode": "normal", "min_delay": 2.0, "max_delay": 4.0}
 
+TRANSACTIONS: dict[str, tuple[str, str]] = {}
+
 OK = "0"
 ACCOUNT_NOT_FOUND = "E101"
 AMOUNT_EXCEEDS_BILL = "E202"
 BAD_REQUEST = "E400"
+TRANSACTION_NOT_FOUND = "E404"
 REFUSED = "E900"
 
 
@@ -80,11 +83,29 @@ async def payment(request: Request):
     try:
         amount = Decimal((root.findtext("PayAmount") or "").strip())
     except InvalidOperation:
+        TRANSACTIONS[reference] = (BAD_REQUEST, "Invalid PayAmount")
         return result("PaymentResponse", BAD_REQUEST, "Invalid PayAmount", TxnRef=reference)
     if STATE["mode"] == "refuse":
+        TRANSACTIONS[reference] = (REFUSED, "Payment refused by AquaCo")
         return result("PaymentResponse", REFUSED, "Payment refused by AquaCo", TxnRef=reference)
     if account not in BILLS:
+        TRANSACTIONS[reference] = (ACCOUNT_NOT_FOUND, "Account not found")
         return result("PaymentResponse", ACCOUNT_NOT_FOUND, "Account not found", TxnRef=reference)
     if amount > BILLS[account]:
+        TRANSACTIONS[reference] = (AMOUNT_EXCEEDS_BILL, "Amount exceeds bill")
         return result("PaymentResponse", AMOUNT_EXCEEDS_BILL, "Amount exceeds bill", TxnRef=reference)
+    TRANSACTIONS[reference] = (OK, "Success")
     return result("PaymentResponse", OK, "Success", TxnRef=reference)
+
+
+@app.post("/soap/payment-status")
+async def payment_status(request: Request):
+    root = await read_xml(request)
+    if root is None:
+        return result("PaymentResponse", BAD_REQUEST, "Malformed XML")
+    reference = (root.findtext("TxnRef") or "").strip()
+    stored = TRANSACTIONS.get(reference)
+    if stored is None:
+        return result("PaymentResponse", TRANSACTION_NOT_FOUND, "Transaction not found", TxnRef=reference)
+    code, message = stored
+    return result("PaymentResponse", code, message, TxnRef=reference)

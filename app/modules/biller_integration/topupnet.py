@@ -88,3 +88,55 @@ class TopUpNetAdapter(BillerAdapter):
             reference=reference,
             reason=f"Unknown TopUpNet status: {status}",
         )
+
+    def transaction_status(self, reference: str) -> PaymentResult:
+        try:
+            response = self._client.get(f"/topups/{reference}")
+        except (httpx.ConnectError, httpx.TimeoutException):
+            return PaymentResult(
+                outcome=PaymentOutcome.TIMEOUT,
+                reference=reference,
+                reason="Could not reach TopUpNet",
+            )
+
+        if response.status_code == 404:
+            return PaymentResult(
+                outcome=PaymentOutcome.TIMEOUT,
+                reference=reference,
+                reason="TopUpNet has no record of this transaction",
+            )
+
+        if response.status_code != 200:
+            return PaymentResult(
+                outcome=PaymentOutcome.TIMEOUT,
+                reference=reference,
+                reason=f"TopUpNet error: HTTP {response.status_code}",
+            )
+
+        try:
+            status = response.json()["status"]
+        except (KeyError, ValueError):
+            return PaymentResult(
+                outcome=PaymentOutcome.TIMEOUT,
+                reference=reference,
+                reason="TopUpNet returned an invalid response",
+            )
+
+        if status == "success":
+            return PaymentResult(
+                outcome=PaymentOutcome.PAID,
+                reference=reference,
+            )
+
+        if status == "failed":
+            return PaymentResult(
+                outcome=PaymentOutcome.REFUSED,
+                reference=reference,
+                reason="Top-up failed",
+            )
+
+        return PaymentResult(
+            outcome=PaymentOutcome.TIMEOUT,
+            reference=reference,
+            reason=f"TopUpNet transaction still pending: {status}",
+        )
