@@ -45,3 +45,7 @@ class BillerAdapter(ABC):
         reference: str,
     ) -> PaymentResult:
         raise NotImplementedError
+
+    @abstractmethod
+    def transaction_status(self, reference: str) -> PaymentResult:
+        raise NotImplementedError

@@ -10,6 +10,8 @@ app = FastAPI(title="Mock TopUpNet")
 OUTCOMES = ("success", "failed", "duplicate", "never")
 STATE = {"outcome": "success", "delay_seconds": 5.0}
 
+TRANSACTIONS: dict[str, str] = {}
+
 
 class TopUpRequest(BaseModel):
     phone_number: str = Field(min_length=1)
@@ -37,8 +39,10 @@ async def run_callbacks(callback_url: str, reference: str) -> None:
         return
     await asyncio.sleep(STATE["delay_seconds"])
     if outcome == "failed":
+        TRANSACTIONS[reference] = "failed"
         payload = {"reference": reference, "status": "failed", "reason": "Top-up failed"}
     else:
+        TRANSACTIONS[reference] = "success"
         payload = {"reference": reference, "status": "success"}
     await post_callback(callback_url, payload)
     if outcome == "duplicate":
@@ -55,5 +59,14 @@ def set_mode(req: ModeRequest):
 
 @app.post("/topups")
 def create_topup(req: TopUpRequest, background: BackgroundTasks):
+    TRANSACTIONS[req.reference] = "accepted"
     background.add_task(run_callbacks, req.callback_url, req.reference)
     return {"status": "accepted", "reference": req.reference}
+
+
+@app.get("/topups/{reference}")
+def topup_status(reference: str):
+    status = TRANSACTIONS.get(reference)
+    if status is None:
+        raise HTTPException(status_code=404, detail="transaction not found")
+    return {"status": status, "reference": reference}
