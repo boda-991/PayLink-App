@@ -3,13 +3,12 @@ from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+from app.modules.payments.dtos import PaymentStatus
 from app.modules.reconciliation.service import (
     DifferenceType,
     ReconciliationService,
     SettlementEntry,
 )
-
-from app.modules.payments.dtos import PaymentStatus
 
 
 def make_payment(status, reference="PAY-1", amount="200.00"):
