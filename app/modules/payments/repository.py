@@ -446,6 +446,27 @@ class PaymentRepository:
             PaymentDTO.model_validate(dict(row)) for row in rows
         ]
 
+    def list_payments_by_status(
+        self,
+        status: str,
+        limit: int = 200,
+    ) -> list[PaymentDTO]:
+        """Return payments with the given status (used by retry worker)."""
+        query = f"""
+            SELECT {PAYMENT_COLUMNS}
+            FROM payments
+            WHERE status = %s
+            ORDER BY created_at ASC, payment_id ASC
+            LIMIT %s
+        """
+        with self._connection() as conn, conn.cursor(
+            cursor_factory=psycopg2.extras.RealDictCursor
+        ) as cur:
+            cur.execute(query, (status, limit))
+            rows = cur.fetchall()
+
+        return [PaymentDTO.model_validate(dict(row)) for row in rows]
+
     def mark_sent_to_biller(self, payment_id: uuid.UUID):
         with self._connection() as conn:
             payment = self._lock_wallet_and_payment(
