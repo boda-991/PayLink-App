@@ -4,10 +4,17 @@ import uuid
 from fastapi import Depends, Header
 
 from app.core.authmiddleware import get_current_user
-from app.modules.payments.dtos import PaymentDTO
+from app.modules.payments.dtos import (
+    AgentPaymentAuthorization,
+    AuthorizeAgentPaymentDTO,
+    BillInquiryDTO,
+    BillInquiryResult,
+    PaymentDTO,
+)
 from app.modules.payments.schemas import CreatePaymentRequest
 from app.modules.payments.service import PaymentService
 from app.modules.user.dtos import UserDTO
+from app.modules.user.repository import UserRepository
 
 
 class PaymentController:
@@ -34,13 +41,26 @@ class PaymentController:
             min_length=1,
             max_length=128,
         ),
+        authorization: str | None = Header(default=None, alias="Payment-Authorization"),
     ) -> PaymentDTO:
         """POST /payments — pay one biller service."""
         return self.service.create_payment(
             current_user,
             dto,
             idempotency_key,
+            authorization=authorization,
         )
+
+    def inquire(
+        self, dto: BillInquiryDTO, current_user: UserDTO = Depends(get_current_user)
+    ) -> BillInquiryResult:
+        return self.service.inquire(current_user, dto)
+
+    def authorize_agent_payment(
+        self, dto: AuthorizeAgentPaymentDTO, current_user: UserDTO = Depends(get_current_user)
+    ) -> AgentPaymentAuthorization:
+        agent = UserRepository.get_instance().get_by_id(dto.agent_id)
+        return self.service.authorize_agent_payment(current_user, dto, agent)
 
     def list_payments(
         self,

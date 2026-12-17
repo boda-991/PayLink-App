@@ -30,6 +30,28 @@ class CreatePaymentDTO(BaseModel):
     input_values: dict[str, str] = Field(default_factory=dict)
 
 
+class BillInquiryDTO(BaseModel):
+    service_id: uuid.UUID
+    input_values: dict[str, str] = Field(default_factory=dict)
+    amount: Decimal | None = Field(default=None, gt=0, max_digits=18, decimal_places=2)
+
+
+class BillInquiryResult(BaseModel):
+    amount: Decimal
+    fee: Decimal
+    total: Decimal
+
+
+class AuthorizeAgentPaymentDTO(CreatePaymentDTO):
+    agent_id: uuid.UUID
+
+
+class AgentPaymentAuthorization(BaseModel):
+    authorization: str
+    idempotency_key: str
+    total: Decimal
+
+
 class PaymentDTO(BaseModel):
     """A payment as stored in the payments table."""
 
@@ -44,6 +66,9 @@ class PaymentDTO(BaseModel):
     amount: Decimal
     fee: Decimal
     status: PaymentStatus
+    agent_id: uuid.UUID | None = None
+    commission_rate: Decimal | None = None
+    failure_reason: str | None = None
     biller_reference: str | None = None
     created_at: datetime
     completed_at: datetime | None = None

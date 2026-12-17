@@ -3,7 +3,8 @@ import hashlib
 import json
 import re
 import uuid
-from decimal import ROUND_HALF_UP, Decimal
+from datetime import UTC, datetime
+from decimal import Decimal
 
 import psycopg2.errors
 
@@ -13,7 +14,14 @@ from app.core.logger import logger
 from app.modules.biller_catalog.service import BillerCatalogService
 from app.modules.biller_integration.base import BillerError, PaymentOutcome
 from app.modules.biller_integration.factory import BillerAdapterFactory
+from app.modules.biller_integration.topupnet import TopUpNetAdapter
+from app.modules.fees import FeePolicy, Service, quote
+from app.modules.payments import agent_authorization
 from app.modules.payments.dtos import (
+    AgentPaymentAuthorization,
+    AuthorizeAgentPaymentDTO,
+    BillInquiryDTO,
+    BillInquiryResult,
     CreatePaymentDTO,
     PaymentDTO,
     PaymentStatus,
@@ -68,19 +76,23 @@ class PaymentService:
         catalog_service: BillerCatalogService,
         wallet_repository: WalletRepository,
         adapter_factory: BillerAdapterFactory | None = None,
+        fee_policy=FeePolicy.defaults,
     ):
         self.repository = repository
         self.catalog_service = catalog_service
         self.wallet_repository = wallet_repository
         self.adapter_factory = adapter_factory or BillerAdapterFactory()
+        self.fee_policy = fee_policy
 
     @classmethod
     def get_instance(cls):
         if cls._instance is None:
+            repository = PaymentRepository.get_instance()
             cls._instance = cls(
-                PaymentRepository.get_instance(),
+                repository,
                 BillerCatalogService.get_instance(),
                 WalletRepository.get_instance(),
+                fee_policy=repository.fee_policy,
             )
         return cls._instance
 
@@ -117,65 +129,114 @@ class PaymentService:
                         f"{field.field_name} has an invalid format"
                     )
 
-    def _calculate_fee(
-        self,
-        biller_name: str,
-        service_name: str,
-        amount: Decimal,
-    ) -> Decimal:
-        """Temporary fee rules until the Fees module is built."""
+    @staticmethod
+    def _fee_service(biller_name: str, service_name: str) -> Service:
         text = f"{biller_name} {service_name}".lower()
+        if "electric" in text:
+            return Service.ELECTRICITY
+        if "water" in text or "aqua" in text:
+            return Service.WATER
+        if "internet" in text or "netco" in text:
+            return Service.INTERNET
+        if any(label in text for label in ("topup", "top-up", "mobile")):
+            return Service.TOP_UP
+        return Service.ELECTRICITY
 
-        if "electric" in text or "water" in text:
-            return Decimal("2.50")
+    def _calculate_fee(self, biller_name, service_name, amount):
+        return self._quote(biller_name, service_name, None, amount).fee
 
-        if "internet" in text:
-            if amount <= Decimal(200):
-                return Decimal("2.00")
-            return Decimal("4.00")
-
-        if "topup" in text or "top-up" in text or "mobile" in text:
-            fee = (amount * Decimal("0.015")).quantize(
-                Decimal("0.01"),
-                rounding=ROUND_HALF_UP,
-            )
-            return max(fee, Decimal("1.00"))
-
-        return Decimal("2.50")
-
-    def _publish(self, event_name: str, payment: PaymentDTO) -> None:
-        event_publisher.publish(
-            event_name,
-            {
-                "payment_id": payment.payment_id,
-                "customer_id": payment.customer_id,
-                "amount": payment.amount,
-                "fee": payment.fee,
-                "status": payment.status.value,
-            },
+    def _quote(self, biller_name, service_name, biller_id, amount):
+        return quote(
+            self.fee_policy(), self._fee_service(biller_name, service_name),
+            biller_id, amount, datetime.now(UTC),
         )
+
+    def _bill_context(self, service_id, input_values):
+        service = self.catalog_service.get_service(service_id)
+        biller = self.catalog_service.get_biller(service.biller_id)
+        if not biller.is_active or not service.is_active:
+            raise InvalidPaymentError("This biller service is not active")
+        self._validate_inputs(service, input_values)
+        return service, biller
+
+    def _adapter(self, biller):
+        try:
+            return self.adapter_factory.get_adapter(biller.name)
+        except BillerError as exc:
+            raise InvalidPaymentError(str(exc)) from None
+
+    def inquire(self, user: UserDTO, dto: BillInquiryDTO) -> BillInquiryResult:
+        if user.role not in (Role.Customer, Role.Agent):
+            raise PaymentForbiddenError()
+        service, biller = self._bill_context(dto.service_id, dto.input_values)
+        category = self._fee_service(biller.name, service.name)
+        if category in (Service.TOP_UP, Service.INTERNET) and dto.amount is not None:
+            amount = dto.amount
+        else:
+            account = next(iter(dto.input_values.values()), "")
+            try:
+                amount = self._adapter(biller).inquiry(account).amount_due
+            except BillerError as exc:
+                raise InvalidPaymentError(str(exc)) from None
+        try:
+            price = self._quote(biller.name, service.name, service.biller_id, amount)
+        except ValueError as exc:
+            raise InvalidPaymentError(str(exc)) from None
+        return BillInquiryResult(amount=price.amount, fee=price.fee, total=price.total)
+
+    def authorize_agent_payment(
+        self, customer: UserDTO, dto: AuthorizeAgentPaymentDTO, agent: UserDTO | None
+    ) -> AgentPaymentAuthorization:
+        if customer.role != Role.Customer or agent is None or agent.role != Role.Agent or agent.is_blocked:
+            raise PaymentForbiddenError()
+        service, biller = self._bill_context(dto.service_id, dto.input_values)
+        price = self._quote(biller.name, service.name, service.biller_id, dto.amount)
+        return agent_authorization.issue(customer.user_id, agent.user_id, dto, price.total)
+
+    def _publish(self, event_name: str, payment: PaymentDTO | None, reason: str | None = None) -> None:
+        if payment is None:
+            return
+        if event_name == "PaymentCompleted" and payment.status != PaymentStatus.Completed:
+            return
+        if event_name == "PaymentFailed" and payment.status != PaymentStatus.Failed:
+            return
+        payload = {
+            "payment_id": payment.payment_id,
+            "customer_id": payment.customer_id,
+            "amount": payment.amount,
+            "fee": payment.fee,
+            "status": payment.status.value,
+        }
+        detail = reason or getattr(payment, "failure_reason", None)
+        if event_name == "PaymentFailed" and isinstance(detail, str):
+            payload["reason"] = detail
+        event_publisher.publish(event_name, payload)
 
     def create_payment(
         self,
         current_user: UserDTO,
         dto: CreatePaymentDTO,
         idempotency_key: str,
+        *,
+        authorization: str | None = None,
     ) -> PaymentDTO:
         if current_user.role not in (Role.Customer, Role.Agent):
             raise PaymentForbiddenError()
 
-        service = self.catalog_service.get_service(dto.service_id)
-        biller = self.catalog_service.get_biller(service.biller_id)
-
-        if not biller.is_active or not service.is_active:
-            raise InvalidPaymentError(
-                "This biller service is not active"
+        customer_id = current_user.user_id
+        agent_id = None
+        if authorization is not None:
+            if current_user.role != Role.Agent:
+                raise PaymentForbiddenError()
+            owner = agent_authorization.customer_for(
+                authorization, idempotency_key, current_user.user_id, dto
             )
+            if owner is None:
+                raise PaymentForbiddenError()
+            customer_id, agent_id = owner, current_user.user_id
 
-        try:
-            adapter = self.adapter_factory.get_adapter(biller.name)
-        except BillerError as exc:
-            raise InvalidPaymentError(str(exc)) from None
+        service, biller = self._bill_context(dto.service_id, dto.input_values)
+        adapter = self._adapter(biller)
 
         if dto.amount < Decimal(5) or dto.amount > Decimal(10000):
             raise InvalidPaymentError(
@@ -192,37 +253,29 @@ class PaymentService:
                 "Amount is above the service maximum"
             )
 
-        self._validate_inputs(service, dto.input_values)
-
-        wallet = self.wallet_repository.get_by_user_id(
-            current_user.user_id
-        )
+        wallet = self.wallet_repository.get_by_user_id(customer_id)
         if wallet is None:
             raise InvalidPaymentError("Wallet not found")
 
-        fee = self._calculate_fee(
-            biller.name,
-            service.name,
-            dto.amount,
-        )
+        price = self._quote(biller.name, service.name, service.biller_id, dto.amount)
         payment_reference = "PAY-" + uuid.uuid4().hex[:16].upper()
         customer_reference = next(
             iter(dto.input_values.values()),
             payment_reference,
         )
-        request_hash = hashlib.sha256(
-            json.dumps(
-                dto.model_dump(mode="json"),
-                sort_keys=True,
-            ).encode()
-        ).hexdigest()
+        fields = dto.model_dump(mode="json")
+        if agent_id is not None:
+            fields["agent_id"] = str(agent_id)
+        request_hash = hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()
 
         try:
             payment, created = self.repository.create_and_hold(
-                customer_id=current_user.user_id,
+                customer_id=customer_id,
+                agent_id=agent_id,
                 wallet_id=wallet.wallet_id,
                 dto=dto,
-                fee=fee,
+                fee=price.fee,
+                commission_rate=price.commission_rate,
                 payment_reference=payment_reference,
                 customer_reference=customer_reference,
                 idempotency_key=idempotency_key,
@@ -264,7 +317,7 @@ class PaymentService:
             payment = self.repository.fail_payment(
                 payment.payment_id
             )
-            self._publish("PaymentFailed", payment)
+            self._publish("PaymentFailed", payment, result.reason)
             payment = self.repository.refund_payment(
                 payment.payment_id
             )
@@ -298,6 +351,15 @@ class PaymentService:
             return None
         if payment.status != PaymentStatus.SentToBiller:
             return payment
+        if getattr(payment, "agent_id", None) is not None:
+            service = self.catalog_service.get_service(payment.service_id)
+            adapter = self._adapter(self.catalog_service.get_biller(service.biller_id))
+            if not isinstance(adapter, TopUpNetAdapter):
+                raise InvalidPaymentError("Callback does not belong to this biller")
+            verification = adapter.transaction_status(payment_reference)
+            if verification.outcome != outcome:
+                raise InvalidPaymentError("Biller status does not confirm the callback")
+            reason = verification.reason or reason
 
         if outcome == PaymentOutcome.PAID:
             payment = self.repository.complete_payment(
@@ -309,7 +371,7 @@ class PaymentService:
             payment = self.repository.fail_payment(
                 payment.payment_id
             )
-            self._publish("PaymentFailed", payment)
+            self._publish("PaymentFailed", payment, reason)
             payment = self.repository.refund_payment(
                 payment.payment_id
             )

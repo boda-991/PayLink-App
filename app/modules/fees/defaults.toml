@@ -1,0 +1,8 @@
+electricity = "2.50"
+water = "2.50"
+mobile_rate = "0.015"
+mobile_minimum = "1.00"
+internet_threshold = "200.00"
+internet_lower = "2.00"
+internet_upper = "4.00"
+commission_rate = "0.40"

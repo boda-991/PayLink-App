@@ -1,0 +1,25 @@
+Summary — Malak Sayed
+ (User, Wallet, Ledger, and Payment). I built user registration, login, upgrade, block, and unblock. A wallet is created automatically when a user registers. I also built wallet top-up with idempotency protection, ledger-based available and held balances, and the payment flow with fund holding, completion, failure, and unknown states.
+Design Patterns
+Pattern
+Where it is used
+Why I used it
+State
+app/modules/payments/states.py
+Each payment state has its own class and knows which transitions are allowed. This prevents invalid changes, such as moving a completed payment back to failed.
+Repository
+The repository.py files in the User, Wallet, Ledger, Payment, and Biller Catalog modules
+Repositories contain the SQL and database access code. Services use repositories without knowing the SQL details, which keeps business logic separate from data access.
+Singleton
+app/core/config.py, app/core/database.py, app/core/logger.py, and the get_instance() methods in the Person 1 modules
+Settings, the database connection pool, the logger, and the main module objects are shared through one instance instead of creating new objects in every part of the system.
+Publish–Subscribe
+app/core/events.py and app/modules/payments/service.py
+After a payment is completed or failed, the payment code publishes PaymentCompleted or PaymentFailed to the Redis Stream payment-events. The notifications part can read the event later without being called directly by the payment code.
+I also added locking-based concurrency control so two payments cannot spend the same wallet balance at the same time.
+Testing
+Payment and Ledger tests passed 31/31.
+Ruff passed with no errors.
+The live concurrency check sent two simultaneous 200 EGP payments from a 300 EGP wallet. One payment completed, the other was rejected, and the final balance was 97.50 EGP available and 0 held.
+Prompt Log
+My prompt log contains 20 entries. Entries 1–5 cover the design phase, and entries 6–20 cover my Person 1 implementation and testing work.

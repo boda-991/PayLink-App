@@ -19,6 +19,9 @@ services:
 
   redis:
     image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - paylink_redisdata:/data
     container_name: paylink_redis
     restart: unless-stopped
     ports:
@@ -88,5 +91,24 @@ services:
       retries: 5
       start_period: 10s
 
+  notifications:
+    build:
+      context: .
+      dockerfile: Dockerfile.notifications
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://paylink_user:paylink_pass@db:5432/paylink_db
+      REDIS_HOST: redis
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-dev-only-secret-change-me}
+      P4_EMAIL: ${P4_EMAIL:-0}
+      P4_SMS_DOWN: ${P4_SMS_DOWN:-0}
+      P4_RETRY_SECONDS: ${P4_RETRY_SECONDS:-}
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
 volumes:
   paylink_pgdata:
+  paylink_redisdata:
