@@ -2,13 +2,13 @@ import uuid
 from unittest.mock import Mock
 
 import pytest
-from app.modules.payments.retries import CheckPaymentStatusCommand
 
 from app.modules.biller_integration.base import (
     BillerError,
     PaymentOutcome,
     PaymentResult,
 )
+from app.modules.payments.retries import CheckPaymentStatusCommand
 
 PAYMENT_ID = uuid.uuid4()
 REFERENCE = "PAY-TEST123"
