@@ -52,7 +52,7 @@ class CheckPaymentStatusCommand:
             return True
 
         if result.outcome == PaymentOutcome.REFUSED:
-            payment = self.repository.fail_payment(self.payment_id)
+            payment = self.repository.fail_payment(self.payment_id, reason=result.reason)
             self.publish("PaymentFailed", payment)
             payment = self.repository.refund_payment(self.payment_id)
             self.publish("PaymentRefunded", payment)

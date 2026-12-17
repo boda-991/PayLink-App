@@ -6,6 +6,7 @@ from app.modules.user.dtos import LoginResult, UserDTO
 from app.modules.user.schemas import (
     BlockRequest,
     LoginRequest,
+    RegisterAgentRequest,
     RegisterRequest,
 )
 from app.modules.user.service import UserService
@@ -28,6 +29,9 @@ class UserController:
 
     def register(self, dto: RegisterRequest) -> UserDTO:
         """POST /users — register a new account."""
+        return self.service.register(dto)
+
+    def register_agent(self, dto: RegisterAgentRequest) -> UserDTO:
         return self.service.register(dto)
 
     def login(self, dto: LoginRequest) -> LoginResult:
