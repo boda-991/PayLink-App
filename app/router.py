@@ -3,7 +3,9 @@ from fastapi import APIRouter
 
 from app.modules.biller_catalog.router import BillerCatalogRouter
 from app.modules.biller_integration.router import BillerIntegrationRouter
+from app.modules.fees.admin import router as fee_admin_router
 from app.modules.ledger.router import LedgerRouter
+from app.modules.payments.controller import PaymentController
 from app.modules.payments.router import PaymentRouter
 from app.modules.user.router import UserRouter
 from app.modules.wallet.router import WalletRouter
@@ -31,6 +33,12 @@ class AppRouter:
         return cls._instance
 
     def _register_routers(self):
+        self.router.include_router(fee_admin_router)
+        payments = PaymentController.get_instance()
+        self.router.add_api_route("/payment-inquiries", payments.inquire, methods=["POST"], tags=["Payments"])
+        self.router.add_api_route(
+            "/payment-authorizations", payments.authorize_agent_payment, methods=["POST"], tags=["Payments"]
+        )
         self.router.include_router(UserRouter.get_instance().get_router())
         self.router.include_router(WalletRouter.get_instance().get_router())
         self.router.include_router(LedgerRouter.get_instance().get_router())

@@ -1,4 +1,5 @@
 # app/core/idempotency.py
+import hashlib
 import json
 
 import redis
@@ -42,7 +43,15 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
                 },
             )
 
-        key = f"{request.method}:{request.url.path}:{idempotency_key}"
+        scope = json.dumps(
+            [
+                request.headers.get("authorization"),
+                request.headers.get("payment-authorization"),
+                hashlib.sha256(await request.body()).hexdigest(),
+            ]
+        ).encode()
+        request_scope = hashlib.sha256(scope).hexdigest()
+        key = f"{request.method}:{request.url.path}:{idempotency_key}:{request_scope}"
 
         try:
             cached = self.provider.get(key)

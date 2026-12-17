@@ -35,6 +35,10 @@ class RegisterRequest(RegisterUserDTO):
     )
 
 
+class RegisterAgentRequest(RegisterUserDTO):
+    role: Literal[Role.Agent] = Role.Agent
+
+
 class LoginRequest(LoginDTO):
     """POST /users/login request body (AMB-01)."""
 

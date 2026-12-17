@@ -7,12 +7,15 @@ from decimal import Decimal
 import psycopg2.extras
 
 from app.core.database import Database
+from app.modules.fees.commission import credit_completed_payment
+from app.modules.fees.policy_store import read_policy
 from app.modules.ledger.dtos import (
     BalanceBucket,
     CreateLedgerEntryDTO,
     EntryType,
 )
 from app.modules.ledger.repository import LedgerRepository
+from app.modules.payments.agent_authorization import matching_approval
 from app.modules.payments.dtos import (
     CreatePaymentDTO,
     PaymentDTO,
@@ -23,7 +26,7 @@ from app.modules.payments.states import can_transition, ensure_transition
 PAYMENT_COLUMNS = (
     "payment_id, payment_reference, customer_id, wallet_id, "
     "service_id, input_values, amount, fee, status, "
-    "biller_reference, created_at, completed_at"
+    "biller_reference, created_at, completed_at, agent_id, commission_rate, failure_reason"
 )
 
 
@@ -53,6 +56,10 @@ class PaymentRepository:
             raise
         finally:
             self.database.release_conn(conn)
+
+    def fee_policy(self):
+        with self._connection() as conn:
+            return read_policy(conn)
 
     def _fetch_payment(self, conn, payment_id, for_update=False):
         query = f"""
@@ -111,11 +118,13 @@ class PaymentRepository:
         status,
         biller_reference=None,
         completed=False,
+        failure_reason=None,
     ):
         query = f"""
             UPDATE payments
             SET status = %s,
                 biller_reference = COALESCE(%s, biller_reference),
+                failure_reason = COALESCE(%s, failure_reason),
                 completed_at = CASE
                     WHEN %s THEN now()
                     ELSE completed_at
@@ -132,6 +141,7 @@ class PaymentRepository:
                 (
                     status.value,
                     biller_reference,
+                    failure_reason,
                     completed,
                     payment_id,
                 ),
@@ -176,6 +186,8 @@ class PaymentRepository:
         customer_reference: str,
         idempotency_key: str,
         request_hash: str,
+        agent_id: uuid.UUID | None = None,
+        commission_rate: Decimal | None = None,
     ) -> tuple[PaymentDTO | None, bool]:
         """Create a payment and hold its total in one transaction.
 
@@ -238,7 +250,7 @@ class PaymentRepository:
 
                 cur.execute(
                     """
-                    SELECT is_blocked, blocked_until
+                    SELECT role, is_blocked, blocked_until
                     FROM users
                     WHERE user_id = %s
                     FOR SHARE
@@ -253,6 +265,23 @@ class PaymentRepository:
                     or user["blocked_until"] > datetime.now(UTC)
                 ):
                     raise ValueError("Customer account is blocked")
+
+                if agent_id is not None:
+                    if user["role"] != "Customer":
+                        raise ValueError("Agent payments require a customer wallet")
+                    cur.execute(
+                        """
+                        SELECT 1 FROM users u JOIN wallets w ON w.user_id = u.user_id
+                        WHERE u.user_id = %s AND u.role = 'Agent' AND NOT u.is_blocked
+                        FOR SHARE OF u
+                        """,
+                        (agent_id,),
+                    )
+                    if cur.fetchone() is None:
+                        raise ValueError("Agent must have an active agent account and wallet")
+                    approval = matching_approval(conn, uuid.UUID(idempotency_key), agent_id, dto)
+                    if approval is None or approval[0] != customer_id or total > approval[1]:
+                        raise ValueError("A current customer authorization covering the total is required")
 
                 cur.execute(
                     """
@@ -317,11 +346,11 @@ class PaymentRepository:
                         fee,
                         status,
                         idempotency_key,
-                        request_hash
+                        request_hash, agent_id, commission_rate
                     )
                     VALUES (
                         %s, %s, %s, %s, %s, %s,
-                        %s, %s, %s, %s, %s
+                        %s, %s, %s, %s, %s, %s, %s
                     )
                     RETURNING {PAYMENT_COLUMNS}
                     """,
@@ -337,6 +366,8 @@ class PaymentRepository:
                         PaymentStatus.FundsHeld.value,
                         idempotency_key,
                         request_hash,
+                        agent_id,
+                        commission_rate,
                     ),
                 )
                 payment = PaymentDTO.model_validate(
@@ -471,15 +502,24 @@ class PaymentRepository:
                 "Payment fee",
             )
 
-            return self._update_status(
+            completed = self._update_status(
                 conn,
                 payment_id,
                 PaymentStatus.Completed,
                 biller_reference=biller_reference,
                 completed=True,
             )
+            if completed.agent_id is not None and completed.commission_rate is not None:
+                credit_completed_payment(
+                    conn,
+                    self.ledger_repository,
+                    payment_id=completed.payment_id,
+                    verified_agent_id=completed.agent_id,
+                    rate=completed.commission_rate,
+                )
+            return completed
 
-    def fail_payment(self, payment_id: uuid.UUID):
+    def fail_payment(self, payment_id: uuid.UUID, *, reason: str | None = None):
         """Mark the payment Failed. The hold stays until refund_payment."""
         with self._connection() as conn:
             payment = self._lock_wallet_and_payment(
@@ -499,6 +539,7 @@ class PaymentRepository:
                 conn,
                 payment_id,
                 PaymentStatus.Failed,
+                failure_reason=reason,
             )
 
     def refund_payment(self, payment_id: uuid.UUID):

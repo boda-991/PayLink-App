@@ -23,8 +23,6 @@ class TopUpNetCallbackHandler:
         if reference in self._seen:
             return "duplicate"
 
-        self._seen.add(reference)
-
         outcome = (
             PaymentOutcome.PAID
             if status == "success"
@@ -35,4 +33,5 @@ class TopUpNetCallbackHandler:
         if self._settle is not None:
             self._settle(reference, outcome, reason)
 
+        self._seen.add(reference)
         return "settled"

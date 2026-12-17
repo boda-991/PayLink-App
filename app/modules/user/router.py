@@ -41,6 +41,15 @@ class UserRouter:
             status_code=201,
         )
 
+        self.router.add_api_route(
+            "/agents",
+            self.controller.register_agent,
+            methods=["POST"],
+            response_model=UserResponse,
+            status_code=201,
+            dependencies=[Depends(require_roles(Role.Admin))],
+        )
+
         # Public: Login.
         self.router.add_api_route(
             "/login",

@@ -1,0 +1,4 @@
+completed = "Payment {reference} completed. Total: {total:.2f} EGP."
+failed = "Payment {reference} failed. Total: {total:.2f} EGP. {reason}"
+default_failure = "The biller did not confirm this payment."
+retry_seconds = 60
