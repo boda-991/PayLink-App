@@ -17,9 +17,9 @@ REFERENCE = "PAY-TEST123"
 def make_command(adapter_result=None, adapter_error=None):
     adapter = Mock()
     if adapter_error is not None:
-        adapter.payment_status.side_effect = adapter_error
+        adapter.transaction_status.side_effect = adapter_error
     else:
-        adapter.payment_status.return_value = adapter_result
+        adapter.transaction_status.return_value = adapter_result
     repository = Mock()
     published = []
     command = CheckPaymentStatusCommand(
@@ -42,7 +42,7 @@ def test_paid_answer_completes_the_payment():
 
     resolved = command.execute()
 
-    adapter.payment_status.assert_called_once_with(REFERENCE)
+    adapter.transaction_status.assert_called_once_with(REFERENCE)
     repository.complete_payment.assert_called_once_with(
         PAYMENT_ID, biller_reference="B-1"
     )
