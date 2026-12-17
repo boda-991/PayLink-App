@@ -4,7 +4,7 @@ import uuid
 from collections.abc import Callable
 from datetime import datetime, timedelta
 
-from app.modules.biller_integration.base import (  # type: ignore
+from app.modules.biller_integration.base import (
     BillerAdapter,
     BillerError,
     PaymentOutcome,
