@@ -11,12 +11,12 @@ from __future__ import annotations
 import asyncio
 from datetime import UTC, datetime
 
-from app.core.events import event_publisher
 from app.core.logger import logger
 from app.modules.biller_catalog.service import BillerCatalogService
 from app.modules.biller_integration.factory import BillerAdapterFactory
 from app.modules.payments.repository import PaymentRepository
 from app.modules.payments.retries import CheckPaymentStatusCommand, RetryScheduler
+from app.modules.payments.service import PaymentService
 
 DEFAULT_INTERVAL_SECONDS = 30
 
@@ -37,7 +37,7 @@ def _make_command_factory(
             reference=payment.payment_reference,
             adapter=adapter,
             repository=repository,
-            publish=event_publisher.publish,
+            publish=PaymentService.get_instance()._publish,
         )
 
     return make
